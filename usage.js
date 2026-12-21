@@ -18,7 +18,10 @@ function logUsage(e, storeParams) {
   }
 }
 
-function getStats() {
+// accounts: the current user list. Each one gets a row, active or not, with events from
+// before a rename included. Work done by deleted accounts gets its own rows, so the
+// table still adds up to the totals.
+function getStats(accounts) {
   const rows = [];
   try {
     const txt = fs.readFileSync(LOG, "utf8");
@@ -31,7 +34,16 @@ function getStats() {
     }
   } catch (_) { /* no log yet */ }
 
-  const byUser = {};
+  const newRow = (name, deleted) => ({ name, deleted, logins: 0, notices: 0, failed: 0, procurations: 0 });
+  const current = accounts.map((a) => newRow(a.name, false));
+  const deleted = new Map();
+  const rowFor = (r) => {
+    const i = accounts.findIndex((a) => ownsEvent(a, r));
+    if (i >= 0) return current[i];
+    const name = r.user || "?";
+    if (!deleted.has(name)) deleted.set(name, newRow(name, true));
+    return deleted.get(name);
+  };
   const byType = {};
   const byFormat = {};
   const byLang = {};
@@ -45,17 +57,15 @@ function getStats() {
 
   for (const r of rows) {
     byType[r.type] = (byType[r.type] || 0) + 1;
-    const user = r.user || "?";
-    byUser[user] = byUser[user] || { logins: 0, notices: 0, failed: 0, procurations: 0 };
     if (r.type === "login") {
       totalLogins++;
-      byUser[user].logins++;
+      rowFor(r).logins++;
     } else if (r.type === "login_fail") {
       totalFailedLogins++;
     } else if (r.type === "generate") {
       const n = r.count || 1;
       totalNotices += n;
-      byUser[user].notices += n;
+      rowFor(r).notices += n;
       byFormat[r.format] = (byFormat[r.format] || 0) + 1;
       if (r.langs) {
         for (const [l, c] of Object.entries(r.langs)) byLang[l] = (byLang[l] || 0) + c;
@@ -72,11 +82,11 @@ function getStats() {
       }
     } else if (r.type === "procuration") {
       totalProcurations++;
-      byUser[user].procurations++;
+      rowFor(r).procurations++;
       byFormat[r.format] = (byFormat[r.format] || 0) + 1;
     } else if (r.type === "generate_fail") {
       failedGenerations++;
-      byUser[user].failed++;
+      rowFor(r).failed++;
     }
   }
 
@@ -86,7 +96,7 @@ function getStats() {
     totalFailedLogins,
     failedGenerations,
     totalProcurations,
-    byUser,
+    byUser: [...current, ...deleted.values()],
     byType,
     byFormat,
     byLang,

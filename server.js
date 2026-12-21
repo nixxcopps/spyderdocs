@@ -291,9 +291,9 @@ app.post("/logout", (req, res) => {
 });
 
 function statsPage(user, st) {
-  const rowsByUser = Object.entries(st.byUser).sort((a, b) => b[1].notices - a[1].notices);
+  const rowsByUser = [...st.byUser].sort((a, b) => a.deleted - b.deleted || b.notices - a.notices || a.name.localeCompare(b.name));
   const userRows = rowsByUser
-    .map(([u, v]) => `<tr><td>${esc(u)}</td><td>${v.logins}</td><td>${v.notices}</td><td>${v.procurations || 0}</td><td>${v.failed}</td></tr>`)
+    .map((v) => `<tr><td>${v.name === "?" ? "Unknown" : esc(v.name)}${v.deleted && v.name !== "?" ? ' <span class="tag">Deleted</span>' : ""}</td><td>${v.logins}</td><td>${v.notices}</td><td>${v.procurations || 0}</td><td>${v.failed}</td></tr>`)
     .join("");
   const eventRows = st.recent
     .map((r) => `<tr><td class="mono">${esc((r.ts || "").replace("T", " ").slice(0, 19))}</td><td>${esc(r.user || "?")}</td><td>${esc(r.type)}</td><td>${esc(r.format || "")}${r.lang ? " &middot; " + esc(r.lang) : ""}${r.count ? " &middot; " + r.count : ""}${r.pendingTal ? " &middot; TAL" : ""}</td></tr>`)
@@ -338,7 +338,7 @@ app.get("/stats", requireAuth, (req, res) => {
   if (user !== AUTH_USER) {
     return res.status(403).send("Access denied — usage stats are visible to the primary account only.");
   }
-  res.type("html").send(statsPage(user, usage.getStats()));
+  res.type("html").send(statsPage(user, usage.getStats(users.list())));
 });
 
 // Protect every other route: the page, generation, sample download.
