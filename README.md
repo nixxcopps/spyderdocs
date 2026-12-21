@@ -83,6 +83,17 @@ New Term Start, New Term End, Term Length (months).
   (or a "Signature Image Path" column) still work as a fallback when no site values are provided —
   CLI behavior unchanged.
 
+## User accounts
+
+The administrator (`AUTH_USER`) manages accounts at `/admin/users`. They are stored with
+hashed passwords in `users.json` in the data folder (`$SPYDERDOCS_DATA`, default
+`~/.spyderdocs`), never in git.
+
+- The first start creates `users.json` from `AUTH_USER`/`AUTH_PASS`/`AUTH_USERS`. After that,
+  the passwords in those variables are ignored. Keep `AUTH_USER` and `AUTH_SECRET` set.
+- Locked out? On the server, in the app folder: `node users.js reset <username>` prints a new password.
+- Give a preview copy its own `SPYDERDOCS_DATA`, so it doesn't share accounts with the live site.
+
 ## Version history
 
 - ver_1 — initial release: FR + EN renewal/rent-increase notice, pending-TAL variant,

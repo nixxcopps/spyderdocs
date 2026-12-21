@@ -11,6 +11,8 @@ const multer = require("multer");
 const archiver = require("archiver");
 const { generateNotices, generateRows, TEMPLATE_NAME, sanitizeFilename } = require("./lib");
 const usage = require("./usage");
+const users = require("./users");
+const adminRouter = require("./admin");
 const { buildProcuration } = require("./procuration");
 const { calculate } = require("./fixation");
 const { buildSummary } = require("./fixation-pdf");
@@ -33,6 +35,7 @@ const ICON_PATHS = {
   book: '<path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"/><path d="M4 19V5"/><path d="M8 7h7"/>',
   folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
   chart: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
+  users: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 4.8a3.5 3.5 0 0 1 0 6.4M18 14.2a6.5 6.5 0 0 1 3.5 5.8"/>',
   download: '<path d="M12 4v11"/><path d="M7 10l5 5 5-5"/><path d="M5 20h14"/>',
   out: '<path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3"/><path d="M10 17l-5-5 5-5"/><path d="M5 12h11"/>',
   search: '<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>',
@@ -70,7 +73,7 @@ function layout(user, pageTitle, activeNav, bodyContent) {
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Playfair+Display:wght@600;700&display=swap" rel="stylesheet">
 <link rel="icon" type="image/png" sizes="32x32" href="/favicon-spyder-32.png">
 <link rel="icon" type="image/png" sizes="16x16" href="/favicon-spyder-16.png">
-<link rel="stylesheet" href="/static/style.css?v=7">
+<link rel="stylesheet" href="/static/style.css?v=8">
 <style>
 .repair-head{display:grid;grid-template-columns:1fr 100px 100px 80px 30px;gap:0.5rem;margin:0.5rem 0;font-size:0.72rem;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:0.05em}
 .repair-row{display:grid;grid-template-columns:1fr 100px 100px 80px 30px;gap:0.5rem;align-items:center;margin-bottom:0.5rem}
@@ -86,14 +89,14 @@ function layout(user, pageTitle, activeNav, bodyContent) {
     ${nav([["Rent fixation", "/fixation", "calc"], ["Procuration", "/procuration", "scale"], ["Cautionnement", "/cautionnement", "shield"]])}
     ${grp("Forms library")}
     ${nav([["TAL forms", "/forms/en", "book", "EN"], ["Formulaires TAL", "/forms/fr", "book", "FR"], ["APQ forms", "/useful/apq/en", "folder", "EN"], ["Formulaires APQ", "/useful/apq/fr", "folder", "FR"]])}
+    ${isAdm ? grp("Admin") + nav([["Users", "/admin/users", "users"], ["Usage stats", "/stats", "chart"]]) : ""}
   </div>
-  ${isAdm ? `<div class="db-foot"><a href="/stats" title="Usage stats">${icon("chart")}<span>Usage stats</span></a></div>` : ""}
 </nav>
 <div class="db-main">
   <header class="db-top">
     <div class="crumbs">${crumbs}</div>
     <div class="right">
-      <span class="who"><span class="avatar">${initials}</span><span>${user}</span></span>
+      <span class="who"><span class="avatar">${initials}</span><span>${esc(user)}</span></span>
       <form method="post" action="/logout" style="margin:0"><button type="submit" class="signout">${icon("out")}<span>Sign out</span></button></form>
     </div>
   </header>
@@ -120,32 +123,32 @@ if (!AUTH_SECRET) {
   process.exit(1);
 }
 // Additional users as comma-separated "user:password" pairs (see systemd/compose env).
-// AUTH_USER/AUTH_PASS stays the primary account; AUTH_USERS extends the list.
-function loadUsers() {
-  const users = {};
-  if (AUTH_USER && AUTH_PASS) users[AUTH_USER] = AUTH_PASS;
+// AUTH_USER is the administrator. These passwords only seed users.json on the first start;
+// after that, accounts are managed at /admin/users.
+function envUsers() {
+  const seed = {};
+  if (AUTH_USER && AUTH_PASS) seed[AUTH_USER] = AUTH_PASS;
   for (const pair of String(process.env.AUTH_USERS || "").split(",")) {
     const i = pair.indexOf(":");
-    if (i > 0) users[pair.slice(0, i).trim()] = pair.slice(i + 1).trim();
+    if (i > 0) seed[pair.slice(0, i).trim()] = pair.slice(i + 1).trim();
   }
-  return users;
+  return seed;
 }
-const USERS = loadUsers();
-if (Object.keys(USERS).length === 0) {
-  console.error("No users configured. Set AUTH_USER/AUTH_PASS or AUTH_USERS.");
+try {
+  if (users.init(envUsers())) console.log(`Created ${users.FILE} from the configured accounts`);
+  if (!users.find(AUTH_USER)) console.error(`Warning: administrator "${AUTH_USER}" is not in ${users.FILE}`);
+} catch (e) {
+  console.error("Could not load user accounts:", e.message);
   process.exit(1);
 }
 function esc(s){return String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;")}
-function safeEq(a, b) {
-  const ba = Buffer.from(String(a));
-  const bb = Buffer.from(String(b));
-  return ba.length === bb.length && crypto.timingSafeEqual(ba, bb);
-}
 const SESSION_COOKIE = "renewals_session";
 const SESSION_MAXAGE = 7 * 24 * 60 * 60 * 1000; // 7 days
 
-function signSession(user) {
-  const payload = Buffer.from(JSON.stringify({ u: user, exp: Date.now() + SESSION_MAXAGE })).toString("base64url");
+// `s` is the account's session stamp: it changes with the password or username, which
+// ends every session opened before the change.
+function signSession(account) {
+  const payload = Buffer.from(JSON.stringify({ u: account.name, s: account.session, exp: Date.now() + SESSION_MAXAGE })).toString("base64url");
   const sig = crypto.createHmac("sha256", AUTH_SECRET).update(payload).digest("base64url");
   return payload + "." + sig;
 }
@@ -160,7 +163,8 @@ function verifySession(token) {
   try {
     const data = JSON.parse(Buffer.from(parts[0], "base64url").toString("utf8"));
     if (!data || data.exp < Date.now()) return null;
-    return data.u;
+    const account = users.find(data.u);
+    return account && account.session === (data.s || "") ? account.name : null;
   } catch {
     return null;
   }
@@ -172,6 +176,16 @@ function readCookie(req) {
     if (i > 0 && part.slice(0, i).trim() === SESSION_COOKIE) return part.slice(i + 1).trim();
   }
   return null;
+}
+function startSession(res, account) {
+  res.setHeader(
+    "Set-Cookie",
+    SESSION_COOKIE + "=" + signSession(account) + "; HttpOnly; SameSite=Lax; Path=/; Max-Age=" + Math.floor(SESSION_MAXAGE / 1000)
+  );
+}
+// Tied to the session cookie, so another site can't submit the admin forms.
+function csrfToken(req) {
+  return crypto.createHmac("sha256", AUTH_SECRET).update("csrf:" + readCookie(req)).digest("base64url");
 }
 function isAuthed(req) {
   return !!verifySession(readCookie(req));
@@ -197,7 +211,7 @@ function loginPage(hasError) {
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&family=Playfair+Display:wght@600;700&display=swap" rel="stylesheet">
 <link rel="icon" type="image/png" sizes="32x32" href="/favicon-spyder-32.png">
 <link rel="icon" type="image/png" sizes="16x16" href="/favicon-spyder-16.png">
-<link rel="stylesheet" href="/static/style.css?v=7">
+<link rel="stylesheet" href="/static/style.css?v=8">
 <style>
   body { min-height: 100vh; background: radial-gradient(1200px 600px at 15% -10%, #efe7da 0%, transparent 60%), radial-gradient(900px 500px at 110% 110%, #f2dedb 0%, transparent 55%), var(--bg); display: flex; align-items: center; justify-content: center; padding: 1rem; }
   .card { max-width: 400px; width: 100%; box-shadow: var(--shadow-lg); padding: 2.4rem 2.4rem 2rem; border-radius: 20px; }
@@ -252,15 +266,19 @@ app.get("/login", (req, res) => {
   if (isAuthed(req)) return res.redirect("/");
   res.type("html").send(loginPage(req.query.error === "1"));
 });
-app.post("/login", (req, res) => {
+app.post("/login", async (req, res) => {
   const u = String(req.body.username || "");
   const p = String(req.body.password || "");
-  if (Object.prototype.hasOwnProperty.call(USERS, u) && safeEq(USERS[u], p)) {
+  let account;
+  try {
+    account = await users.verify(u, p);
+  } catch (e) {
+    console.error("Sign-in failed:", e.message);
+    return res.status(500).send("Sign-in is unavailable right now.");
+  }
+  if (account) {
     usage.logUsage({ type: "login", user: u });
-    res.setHeader(
-      "Set-Cookie",
-      SESSION_COOKIE + "=" + signSession(u) + "; HttpOnly; SameSite=Lax; Path=/; Max-Age=" + Math.floor(SESSION_MAXAGE / 1000)
-    );
+    startSession(res, account);
     return res.redirect("/");
   }
   usage.logUsage({ type: "login_fail", user: esc(u).slice(0, 20) });
@@ -325,6 +343,10 @@ app.get("/stats", requireAuth, (req, res) => {
 
 // Protect every other route: the page, generation, sample download.
 app.use(requireAuth);
+app.use("/admin", adminRouter({
+  adminName: AUTH_USER, layout, icon, esc, csrfToken, startSession,
+  currentUser: (req) => verifySession(readCookie(req)),
+}));
 // ── Regenerate (re-download) ──
 app.post("/regenerate", express.json(), async (req, res) => {
   const id = String(req.body?.id || "").trim();
@@ -333,7 +355,7 @@ app.post("/regenerate", express.json(), async (req, res) => {
   if (!event) return res.status(404).send("Event not found.");
   
   const requestingUser = verifySession(readCookie(req));
-  if (requestingUser !== AUTH_USER && event.user !== requestingUser) {
+  if (requestingUser !== AUTH_USER && !users.ownsEvent(users.find(requestingUser), event)) {
     return res.status(403).send("Access denied.");
   }
   
@@ -417,11 +439,11 @@ app.get("/history", (req, res) => {
   const user = verifySession(readCookie(req));
   const typeFilter = req.query.type || "";
   const isAdmin = user === AUTH_USER;
-  const events = usage.getHistory({ type: typeFilter || undefined, limit: 100, user: isAdmin ? undefined : user });
+  const events = usage.getHistory({ type: typeFilter || undefined, limit: 100, owner: isAdmin ? undefined : users.find(user) });
   const fmtTime = ts => { const d = new Date(ts); return d.toLocaleString("en-CA", { timeZone: "America/Montreal" }); };
 
   // Build filter dropdown
-  const typeOptions = ["", "login", "generate", "procuration", "cautionnement", "generate_fail", "login_fail"];
+  const typeOptions = ["", "login", "generate", "procuration", "cautionnement", "generate_fail", "login_fail", ...(isAdmin ? ["user_add", "user_edit", "user_delete"] : [])];
   let opts = "";
   for (const t of typeOptions) {
     const label = t || "All types";
@@ -438,13 +460,17 @@ app.get("/history", (req, res) => {
       generate: { text: "Notice", cls: "tag-gen" },
       procuration: { text: "Procuration", cls: "tag-proc" },
       cautionnement: { text: "Cautionnement", cls: "tag-caut" },
-      generate_fail: { text: "Failed", cls: "tag-fail" }
+      generate_fail: { text: "Failed", cls: "tag-fail" },
+      user_add: { text: "User added", cls: "tag-login" },
+      user_edit: { text: "User changed", cls: "tag-login" },
+      user_delete: { text: "User deleted", cls: "tag-fail" }
     };
     const tl = tagMap[e.type] || { text: esc(e.type), cls: "" };
     const detail = [];
     if (e.format) detail.push(e.format.toUpperCase());
     if (e.count) detail.push(e.count + " notice" + (e.count > 1 ? "s" : ""));
     if (e.lang) detail.push(esc(e.lang));
+    if (e.target) detail.push(esc(e.target));
     if (e.tenant) detail.push(esc(e.tenant));
     if (e.pendingTal) detail.push("TAL");
     const ts = fmtTime(e.ts);
