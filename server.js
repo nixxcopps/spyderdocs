@@ -70,13 +70,13 @@ function layout(user, pageTitle, activeNav, bodyContent) {
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Playfair+Display:wght@600;700&display=swap" rel="stylesheet">
 <link rel="icon" type="image/png" sizes="32x32" href="/favicon-spyder-32.png">
 <link rel="icon" type="image/png" sizes="16x16" href="/favicon-spyder-16.png">
-<link rel="stylesheet" href="/static/style.css?v=6">
+<link rel="stylesheet" href="/static/style.css?v=7">
 <style>
 .repair-head{display:grid;grid-template-columns:1fr 100px 100px 80px 30px;gap:0.5rem;margin:0.5rem 0;font-size:0.72rem;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:0.05em}
 .repair-row{display:grid;grid-template-columns:1fr 100px 100px 80px 30px;gap:0.5rem;align-items:center;margin-bottom:0.5rem}
 .repair-row .field{margin:0}
 </style></head><body><nav class="db-side" aria-label="Main">
-  <a class="db-logo" href="/"><span class="mk">S</span><span class="wm">Spyder<em>Docs</em><span class="sub2">Gestion Spyder</span></span></a>
+  <a class="db-logo" href="/"><img class="mk" src="/static/logo.png" alt="Gestion Spyder logo"><span class="wm">Spyder<em>Docs</em><span class="sub2">Gestion Spyder</span></span></a>
   <div class="db-nav">
     ${grp("Overview")}
     ${nav([["Dashboard", "/", "home"], ["History", "/history", "history"]])}
@@ -197,12 +197,12 @@ function loginPage(hasError) {
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&family=Playfair+Display:wght@600;700&display=swap" rel="stylesheet">
 <link rel="icon" type="image/png" sizes="32x32" href="/favicon-spyder-32.png">
 <link rel="icon" type="image/png" sizes="16x16" href="/favicon-spyder-16.png">
-<link rel="stylesheet" href="/static/style.css?v=6">
+<link rel="stylesheet" href="/static/style.css?v=7">
 <style>
   body { min-height: 100vh; background: radial-gradient(1200px 600px at 15% -10%, #efe7da 0%, transparent 60%), radial-gradient(900px 500px at 110% 110%, #f2dedb 0%, transparent 55%), var(--bg); display: flex; align-items: center; justify-content: center; padding: 1rem; }
   .card { max-width: 400px; width: 100%; box-shadow: var(--shadow-lg); padding: 2.4rem 2.4rem 2rem; border-radius: 20px; }
   .brand { text-align: center; margin-bottom: 1.8rem; }
-  .brand .logo { display: inline-flex; align-items: center; justify-content: center; width: 48px; height: 48px; border-radius: 13px; background: var(--ink); color: #fff; font-family: var(--serif); font-weight: 700; font-size: 1.5rem; margin-bottom: 0.9rem; box-shadow: 0 6px 16px rgba(27,24,20,.25); }
+  .brand .logo { display: block; margin: 0 auto 0.9rem; width: 64px; height: 64px; border-radius: 15px; background: #000; box-shadow: 0 6px 16px rgba(27,24,20,.25); }
   .brand .mark { font-family: var(--serif); font-weight: 700; font-size: 1.6rem; letter-spacing: -0.01em; line-height: 1.1; }
   .brand .mark em { font-style: normal; color: var(--red); }
   .brand .sub { font-size: 0.7rem; font-weight: 700; color: var(--muted); margin-top: 0.45rem; letter-spacing: 0.14em; text-transform: uppercase; }
@@ -219,7 +219,7 @@ function loginPage(hasError) {
 <body>
   <div class="card">
     <div class="brand">
-      <div class="logo">S</div>
+      <img class="logo" src="/static/logo.png" alt="Gestion Spyder logo">
       <div class="mark">Gestion <em>Spyder</em></div>
       <div class="sub">Property Management</div>
       <div class="tagline">Notices &middot; Tools &middot; Templates &middot; Forms</div>
