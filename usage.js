@@ -18,32 +18,45 @@ function logUsage(e, storeParams) {
   }
 }
 
-// accounts: the current user list. Each one gets a row, active or not, with events from
-// before a rename included. Work done by deleted accounts gets its own rows, so the
-// table still adds up to the totals.
-function getStats(accounts) {
-  const rows = [];
+// accounts: the current user list. In byUser each one gets a row, active or not, with
+// events from before a rename included. Work done by deleted accounts gets its own rows,
+// so the table still adds up to the totals.
+// only: { name, deleted } limits everything except byUser to that person's events.
+function getStats(accounts, only) {
+  const all = [];
   try {
     const txt = fs.readFileSync(LOG, "utf8");
     for (const line of txt.split("\n")) {
       const l = line.trim();
       if (!l) continue;
       try {
-        rows.push(JSON.parse(l));
+        all.push(JSON.parse(l));
       } catch (_) { /* skip corrupt lines */ }
     }
   } catch (_) { /* no log yet */ }
 
-  const newRow = (name, deleted) => ({ name, deleted, logins: 0, notices: 0, failed: 0, procurations: 0 });
-  const current = accounts.map((a) => newRow(a.name, false));
-  const deleted = new Map();
-  const rowFor = (r) => {
-    const i = accounts.findIndex((a) => ownsEvent(a, r));
-    if (i >= 0) return current[i];
-    const name = r.user || "?";
-    if (!deleted.has(name)) deleted.set(name, newRow(name, true));
-    return deleted.get(name);
+  // Which person an event belongs to: a current account, else a deleted one of that name.
+  const personOf = (r) => {
+    const a = accounts.find((x) => ownsEvent(x, r));
+    return a ? { name: a.name, deleted: false } : { name: r.user || "?", deleted: true };
   };
+  const key = (p) => (p.deleted ? "deleted:" : "current:") + p.name;
+  const people = new Map();
+  const rowFor = (p) => {
+    if (!people.has(key(p))) people.set(key(p), { ...p, logins: 0, notices: 0, failed: 0, procurations: 0 });
+    return people.get(key(p));
+  };
+  for (const a of accounts) rowFor({ name: a.name, deleted: false });
+  const rows = [];
+  for (const r of all) {
+    const p = personOf(r);
+    if (r.type === "login") rowFor(p).logins++;
+    else if (r.type === "generate") rowFor(p).notices += r.count || 1;
+    else if (r.type === "procuration") rowFor(p).procurations++;
+    else if (r.type === "generate_fail") rowFor(p).failed++;
+    if (!only || key(p) === key(only)) rows.push({ ...r, user: p.name });
+  }
+
   const byType = {};
   const byFormat = {};
   const byLang = {};
@@ -59,13 +72,11 @@ function getStats(accounts) {
     byType[r.type] = (byType[r.type] || 0) + 1;
     if (r.type === "login") {
       totalLogins++;
-      rowFor(r).logins++;
     } else if (r.type === "login_fail") {
       totalFailedLogins++;
     } else if (r.type === "generate") {
       const n = r.count || 1;
       totalNotices += n;
-      rowFor(r).notices += n;
       byFormat[r.format] = (byFormat[r.format] || 0) + 1;
       if (r.langs) {
         for (const [l, c] of Object.entries(r.langs)) byLang[l] = (byLang[l] || 0) + c;
@@ -82,11 +93,9 @@ function getStats(accounts) {
       }
     } else if (r.type === "procuration") {
       totalProcurations++;
-      rowFor(r).procurations++;
       byFormat[r.format] = (byFormat[r.format] || 0) + 1;
     } else if (r.type === "generate_fail") {
       failedGenerations++;
-      rowFor(r).failed++;
     }
   }
 
@@ -96,7 +105,7 @@ function getStats(accounts) {
     totalFailedLogins,
     failedGenerations,
     totalProcurations,
-    byUser: [...current, ...deleted.values()],
+    byUser: [...people.values()],
     byType,
     byFormat,
     byLang,
