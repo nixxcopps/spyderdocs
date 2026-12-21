@@ -73,7 +73,7 @@ function layout(user, pageTitle, activeNav, bodyContent) {
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Playfair+Display:wght@600;700&display=swap" rel="stylesheet">
 <link rel="icon" type="image/png" sizes="32x32" href="/favicon-spyder-32.png">
 <link rel="icon" type="image/png" sizes="16x16" href="/favicon-spyder-16.png">
-<link rel="stylesheet" href="/static/style.css?v=8">
+<link rel="stylesheet" href="/static/style.css?v=9">
 <style>
 .repair-head{display:grid;grid-template-columns:1fr 100px 100px 80px 30px;gap:0.5rem;margin:0.5rem 0;font-size:0.72rem;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:0.05em}
 .repair-row{display:grid;grid-template-columns:1fr 100px 100px 80px 30px;gap:0.5rem;align-items:center;margin-bottom:0.5rem}
@@ -211,7 +211,7 @@ function loginPage(hasError) {
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&family=Playfair+Display:wght@600;700&display=swap" rel="stylesheet">
 <link rel="icon" type="image/png" sizes="32x32" href="/favicon-spyder-32.png">
 <link rel="icon" type="image/png" sizes="16x16" href="/favicon-spyder-16.png">
-<link rel="stylesheet" href="/static/style.css?v=8">
+<link rel="stylesheet" href="/static/style.css?v=9">
 <style>
   body { min-height: 100vh; background: radial-gradient(1200px 600px at 15% -10%, #efe7da 0%, transparent 60%), radial-gradient(900px 500px at 110% 110%, #f2dedb 0%, transparent 55%), var(--bg); display: flex; align-items: center; justify-content: center; padding: 1rem; }
   .card { max-width: 400px; width: 100%; box-shadow: var(--shadow-lg); padding: 2.4rem 2.4rem 2rem; border-radius: 20px; }
@@ -290,46 +290,62 @@ app.post("/logout", (req, res) => {
   res.redirect("/login");
 });
 
-function statsPage(user, st) {
-  const rowsByUser = [...st.byUser].sort((a, b) => a.deleted - b.deleted || b.notices - a.notices || a.name.localeCompare(b.name));
-  const userRows = rowsByUser
-    .map((v) => `<tr><td>${v.name === "?" ? "Unknown" : esc(v.name)}${v.deleted && v.name !== "?" ? ' <span class="tag">Deleted</span>' : ""}</td><td>${v.logins}</td><td>${v.notices}</td><td>${v.procurations || 0}</td><td>${v.failed}</td></tr>`)
+const EVENT_TAGS = {
+  login: { text: "Login", cls: "tag-login" },
+  login_fail: { text: "Fail", cls: "tag-fail" },
+  generate: { text: "Notice", cls: "tag-gen" },
+  procuration: { text: "Procuration", cls: "tag-proc" },
+  cautionnement: { text: "Cautionnement", cls: "tag-caut" },
+  generate_fail: { text: "Failed", cls: "tag-fail" },
+  user_add: { text: "User added", cls: "tag-login" },
+  user_edit: { text: "User changed", cls: "tag-login" },
+  user_delete: { text: "User deleted", cls: "tag-fail" }
+};
+const eventTag = (type) => EVENT_TAGS[type] || { text: esc(type), cls: "" };
+const userBadge = (name, extra = "") =>
+  `<span class="usr"><span class="avatar">${esc(name.slice(0, 2).toUpperCase())}</span><b>${esc(name)}</b>${extra}</span>`;
+
+// only: the person the page is filtered to ({ name, deleted }), or null for everyone.
+function statsPage(user, st, only) {
+  const label = (p) => (p.name === "?" ? "Unknown" : p.name);
+  const badge = (p) => userBadge(label(p), p.deleted && p.name !== "?" ? '<span class="tag">Deleted</span>' : "");
+  const isOnly = (p) => !!only && p.name === only.name && p.deleted === only.deleted;
+  const url = (p) => "/stats?u=" + encodeURIComponent(p.name) + (p.deleted ? "&amp;deleted=1" : "");
+  const time = (ts) => new Date(ts).toLocaleString("en-CA", { timeZone: "America/Montreal", dateStyle: "medium", timeStyle: "short" });
+
+  const userRows = [...st.byUser]
+    .sort((a, b) => a.deleted - b.deleted || b.notices - a.notices || a.name.localeCompare(b.name))
+    .map((p) => `<tr${isOnly(p) ? ' class="sel"' : ""}><td><a class="usr-link" href="${isOnly(p) ? "/stats" : url(p)}"${isOnly(p) ? ' aria-current="true"' : ""}>${badge(p)}</a></td><td>${p.logins}</td><td>${p.notices}</td><td>${p.procurations}</td><td>${p.failed}</td></tr>`)
     .join("");
-  const eventRows = st.recent
-    .map((r) => `<tr><td class="mono">${esc((r.ts || "").replace("T", " ").slice(0, 19))}</td><td>${esc(r.user || "?")}</td><td>${esc(r.type)}</td><td>${esc(r.format || "")}${r.lang ? " &middot; " + esc(r.lang) : ""}${r.count ? " &middot; " + r.count : ""}${r.pendingTal ? " &middot; TAL" : ""}</td></tr>`)
-    .join("");
-  return layout(user, "Usage Stats", "/stats", `<style>
-  .kpis { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:0.8rem; margin-bottom:1.6rem; }
-  .kpi { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:0.9rem 1rem; }
-  .kpi b { display:block; font-size:1.5rem; } .kpi span { color:var(--muted); font-size:0.78rem; }
-  .card { border-radius:12px; padding:1.1rem 1.2rem; }
-  .card h2 { margin:0 0 0.7rem; font-size:0.95rem; text-transform:uppercase; letter-spacing:0.04em; color:var(--muted); }
-  table { width:100%; border-collapse:collapse; font-size:0.88rem; }
-  th,td { text-align:left; padding:0.42rem 0.5rem; border-bottom:1px solid var(--line); }
-  th { color:var(--muted); font-size:0.75rem; text-transform:uppercase; letter-spacing:0.03em; }
-  .mono { font-family:ui-monospace,Menlo,Consolas,monospace; font-size:0.8rem; }
-  .err { color:var(--gold); font-weight:600; }
-</style>
-<h2>Usage Stats</h2>
-<div class="sub">Document generator &amp; property management tools</div>
-<div class="kpis">
-  <div class="kpi"><b>${st.totalNotices}</b><span>notices generated</span></div>
-  <div class="kpi"><b>${st.totalProcurations}</b><span>procurations</span></div>
-  <div class="kpi"><b>${st.totalLogins}</b><span>logins</span></div>
-  <div class="kpi"><b>${st.totalFailedLogins}</b><span>failed logins</span></div>
-  <div class="kpi"><b>${st.failedGenerations}</b><span>failed generations</span></div>
-  <div class="kpi"><b>${st.byFormat.pdf || 0} / ${st.byFormat.docx || 0}</b><span>PDF / Word</span></div>
-  <div class="kpi"><b>${st.tal.standard} / ${st.tal.pending}</b><span>standard / TAL notices</span></div>
-</div>
-<div class="card"><h2>By user</h2>
-  <table><tr><th>User</th><th>Logins</th><th>Notices</th><th>Procurations</th><th>Failed</th></tr>${userRows || "<tr><td colspan=5>No activity yet.</td></tr>"}</table>
-</div>
-<div class="card"><h2>Languages</h2>
-  <table><tr><th>Language</th><th>Generations</th></tr>
-  ${Object.entries(st.byLang).map(([l, n]) => `<tr><td>${l}</td><td>${n}</td></tr>`).join("") || "<tr><td colspan=2>No activity yet.</td></tr>"}</table>
-</div>
-<div class="card"><h2>Recent activity</h2>
-  <table><tr><th>Time (UTC)</th><th>User</th><th>Event</th><th>Details</th></tr>${eventRows || "<tr><td colspan=4>No activity yet.</td></tr>"}</table>
+  const langRows = Object.entries(st.byLang).map(([l, n]) => `<tr><td>${esc(l.toUpperCase())}</td><td>${n}</td></tr>`).join("");
+  const eventRows = st.recent.map((r) => {
+    const tag = eventTag(r.type);
+    const detail = [r.format && r.format.toUpperCase(), r.lang, r.count && r.count + " notice" + (r.count > 1 ? "s" : ""), r.pendingTal && "TAL", r.target]
+      .filter(Boolean).map(esc).join(" &middot; ");
+    return `<tr><td class="when">${r.ts ? time(r.ts) : ""}</td><td>${userBadge(r.user && r.user !== "?" ? String(r.user) : "Unknown")}</td><td><span class="tag ${tag.cls}">${tag.text}</span></td><td>${detail}</td></tr>`;
+  }).join("");
+  const kpis = [
+    [st.totalNotices, "Notices generated"],
+    [st.totalProcurations, "Procurations"],
+    [st.totalLogins, "Logins"],
+    [st.totalFailedLogins, "Failed logins"],
+    [st.failedGenerations, "Failed generations"],
+    [`${st.byFormat.pdf || 0} / ${st.byFormat.docx || 0}`, "PDF / Word"],
+    [`${st.tal.standard} / ${st.tal.pending}`, "Standard / TAL notices"],
+  ].map(([n, text]) => `<div class="kpi"><b>${n}</b><span>${text}</span></div>`).join("");
+  const table = (heads, rows, empty) =>
+    `<div class="tblwrap"><table class="evt-table"><thead><tr>${heads.map((h) => `<th>${h}</th>`).join("")}</tr></thead><tbody>${rows || `<tr><td colspan="${heads.length}"><span class="hint">${empty}</span></td></tr>`}</tbody></table></div>`;
+
+  return layout(user, "Usage stats", "/stats", `<div class="page-head"><span class="eyebrow">Admin</span><h1>Usage stats</h1><p>${only ? "Activity for one person." : "Activity for everyone. Click a user to see only theirs."}</p></div>
+<div class="admin">
+  ${only ? `<div class="filterbar">${badge(only)}<a class="dlbtn" href="/stats">Show everyone</a></div>` : ""}
+  <div class="kpis">${kpis}</div>
+  <h2 class="sec-title">Users</h2>
+  ${table(["User", "Logins", "Notices", "Procurations", "Failed"], userRows, "No users.")}
+  <h2 class="sec-title">Languages</h2>
+  ${table(["Language", "Generations"], langRows, "No notices yet.")}
+  <h2 class="sec-title">Recent activity</h2>
+  ${table(["Time (Montreal)", "User", "Type", "Details"], eventRows, "No activity yet.")}
 </div>`);
 }
 
@@ -338,13 +354,18 @@ app.get("/stats", requireAuth, (req, res) => {
   if (user !== AUTH_USER) {
     return res.status(403).send("Access denied — usage stats are visible to the primary account only.");
   }
-  res.type("html").send(statsPage(user, usage.getStats(users.list())));
+  const accounts = users.list();
+  const only = req.query.u ? { name: String(req.query.u), deleted: req.query.deleted === "1" } : null;
+  const st = usage.getStats(accounts, only);
+  // An old link to someone who was renamed or deleted since: show everyone instead.
+  if (only && !st.byUser.some((p) => p.name === only.name && p.deleted === only.deleted)) return res.redirect("/stats");
+  res.type("html").send(statsPage(user, st, only));
 });
 
 // Protect every other route: the page, generation, sample download.
 app.use(requireAuth);
 app.use("/admin", adminRouter({
-  adminName: AUTH_USER, layout, icon, esc, csrfToken, startSession,
+  adminName: AUTH_USER, layout, esc, userBadge, csrfToken, startSession,
   currentUser: (req) => verifySession(readCookie(req)),
 }));
 // ── Regenerate (re-download) ──
@@ -454,18 +475,7 @@ app.get("/history", (req, res) => {
   // Build event rows
   let rows = "";
   for (const e of events) {
-    const tagMap = {
-      login: { text: "Login", cls: "tag-login" },
-      login_fail: { text: "Fail", cls: "tag-fail" },
-      generate: { text: "Notice", cls: "tag-gen" },
-      procuration: { text: "Procuration", cls: "tag-proc" },
-      cautionnement: { text: "Cautionnement", cls: "tag-caut" },
-      generate_fail: { text: "Failed", cls: "tag-fail" },
-      user_add: { text: "User added", cls: "tag-login" },
-      user_edit: { text: "User changed", cls: "tag-login" },
-      user_delete: { text: "User deleted", cls: "tag-fail" }
-    };
-    const tl = tagMap[e.type] || { text: esc(e.type), cls: "" };
+    const tl = eventTag(e.type);
     const detail = [];
     if (e.format) detail.push(e.format.toUpperCase());
     if (e.count) detail.push(e.count + " notice" + (e.count > 1 ? "s" : ""));

@@ -3,8 +3,8 @@ const express = require("express");
 const users = require("./users");
 const usage = require("./usage");
 
-// ctx: { adminName, layout, icon, esc, currentUser(req), csrfToken(req), startSession(res, account) }
-module.exports = function adminRouter({ adminName, layout, icon, esc, currentUser, csrfToken, startSession }) {
+// ctx: { adminName, layout, esc, userBadge(name, extraHtml), currentUser(req), csrfToken(req), startSession(res, account) }
+module.exports = function adminRouter({ adminName, layout, esc, userBadge, currentUser, csrfToken, startSession }) {
   const router = express.Router();
 
   router.use((req, res, next) => {
@@ -66,7 +66,7 @@ document.querySelectorAll("form[data-confirm]").forEach(function (f) {
       const last = [u.name, ...(u.formerNames || [])].map((n) => lastLogin[n]).filter((t) => t && (!u.created || t >= u.created)).sort().pop();
       const isAdmin = u.name === adminName;
       return `<tr>
-        <td><span class="usr"><span class="avatar">${esc(u.name.slice(0, 2).toUpperCase())}</span><b>${esc(u.name)}</b>${isAdmin ? '<span class="tag tag-fail">Administrator</span>' : ""}</span></td>
+        <td>${userBadge(u.name, isAdmin ? '<span class="tag tag-fail">Administrator</span>' : "")}</td>
         <td>${last ? when(last) : '<span class="hint">Never</span>'}</td>
         <td>${u.passwordChanged ? when(u.passwordChanged) : '<span class="hint">Original password</span>'}</td>
         <td><div class="acts"><a class="dlbtn" href="${editUrl(u.name)}">Edit</a>${isAdmin ? "" : `<form method="post" action="/admin/users/delete" data-confirm="Delete ${esc(u.name)}? They will be signed out and can no longer sign in.">${csrf(req)}<input type="hidden" name="user" value="${esc(u.name)}"><button type="submit" class="dlbtn" aria-label="Delete ${esc(u.name)}">Delete</button></form>`}</div></td>
@@ -75,7 +75,7 @@ document.querySelectorAll("form[data-confirm]").forEach(function (f) {
     return page(req, "Users", `<div class="page-head"><span class="eyebrow">Admin</span><h1>Users</h1><p>Everyone who can sign in to SpyderDocs.</p></div>
 <div class="admin">
   ${alert("ok", message)}
-  <div class="tblwrap"><table class="evt-table"><thead><tr><th>User</th><th>Last sign-in</th><th>Password changed</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
+  <div class="tblwrap"><table class="evt-table users"><thead><tr><th>User</th><th>Last sign-in</th><th>Password changed</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
   <form class="card" method="post" action="/admin/users/add" autocomplete="off" id="add">${csrf(req)}
     <h2>Add a user</h2>
     ${alert("err", error)}
