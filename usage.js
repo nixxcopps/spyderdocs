@@ -2,6 +2,7 @@
 // Append-only JSONL event log (no DB); /stats aggregates on demand.
 const fs = require("fs");
 const path = require("path");
+const { ownsEvent } = require("./users");
 const homedir = require("os").homedir();
 
 const LOG_DIR = process.env.SPYDERDOCS_DATA || path.join(homedir, ".spyderdocs");
@@ -124,7 +125,7 @@ function getHistory(opts = {}) {
   
   let filtered = rows;
   if (opts.type) filtered = filtered.filter(r => r.type === opts.type);
-  if (opts.user) filtered = filtered.filter(r => (r.user || "") === opts.user);
+  if (opts.owner) filtered = filtered.filter(r => ownsEvent(opts.owner, r));
   
   // Sort newest first
   filtered.sort((a, b) => (b.ts || "").localeCompare(a.ts || ""));
@@ -134,4 +135,13 @@ function getHistory(opts = {}) {
   return filtered.slice(offset, offset + limit);
 }
 
-module.exports = { logUsage, getStats, getHistory, getEventById };
+// Username -> time of their latest sign-in.
+function getLastLogins() {
+  const last = {};
+  for (const r of getHistory({ type: "login", limit: Infinity })) {
+    if (r.user && !last[r.user]) last[r.user] = r.ts;
+  }
+  return last;
+}
+
+module.exports = { getLastLogins, logUsage, getStats, getHistory, getEventById };
