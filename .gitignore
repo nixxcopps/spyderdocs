@@ -1,0 +1,13 @@
+# Dependencies (reinstall with: npm ci)
+node_modules/
+
+# Secrets and per-machine config — never commit
+config.json
+.env
+.env.*
+
+# Generated output and logs
+output/
+*.log
+*.bak
+*.tar.gz

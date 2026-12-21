@@ -1,0 +1,2186 @@
+// Web front-end for Nixx-Global Renewal Template ver_1.
+// Upload an Excel data sheet (and optional signature images), get back a zip of
+// generated .docx notices. Designed to run as a small Docker container on the homelab.
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
+const { execFile, execSync } = require("child_process");
+const { promisify } = require("util");
+const express = require("express");
+const multer = require("multer");
+const archiver = require("archiver");
+const { generateNotices, generateRows, TEMPLATE_NAME, sanitizeFilename } = require("./lib");
+const usage = require("./usage");
+const { buildProcuration } = require("./procuration");
+const { calculate } = require("./fixation");
+const { buildSummary } = require("./fixation-pdf");
+const { buildCautionnement } = require("./cautionnement");
+const { Packer } = require("docx");
+const execFileP = promisify(execFile);
+
+const PORT = process.env.PORT || 3000;
+const upload = multer({ dest: os.tmpdir(), limits: { fileSize: 25 * 1024 * 1024 } });
+
+// ── Dashboard layout helper ──
+function layout(user, pageTitle, activeNav, bodyContent) {
+  const initials = (user || "NA").slice(0, 2).toUpperCase();
+  const isAdm = user === AUTH_USER;
+  const nav = (grp, items) => items.map(([label, url, icon]) =>
+    `<a href="${url}"${url === activeNav ? ' class="act"' : ""}><span class="ic">${icon}</span><span>${label}</span></a>`
+  ).join("");
+  const grp = label => `<div class="grp">${label}</div>`;
+  
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${pageTitle} &middot; SpyderDocs</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Playfair+Display:wght@600;700&display=swap" rel="stylesheet">
+<link rel="icon" type="image/png" sizes="32x32" href="/favicon-spyder-32.png">
+<link rel="icon" type="image/png" sizes="16x16" href="/favicon-spyder-16.png">
+<link rel="stylesheet" href="/static/style.css?v=5">
+
+<style>
+.db-side{position:fixed;left:0;top:0;width:240px;height:100vh;background:#16130f;color:#fff;display:flex;flex-direction:column;z-index:20;overflow-y:auto}
+.db-logo{padding:1.5rem 1.25rem 0.5rem;font-family:var(--serif);font-size:1.35rem;font-weight:700;letter-spacing:-0.01em}
+.db-logo em{font-style:normal;color:#c3221f}
+.db-nav{flex:1;padding:0.25rem 0.75rem}
+.db-nav .grp{font-size:0.68rem;font-weight:700;text-transform:uppercase;letter-spacing:0.1em;color:rgba(255,255,255,0.35);padding:1rem 0.75rem 0.4rem}
+.db-nav a{display:flex;align-items:center;gap:0.6rem;padding:0.5rem 0.75rem;border-radius:8px;color:rgba(255,255,255,0.8);text-decoration:none;font-size:0.88rem;font-weight:500;transition:background 0.12s,color 0.12s}
+.db-nav a:hover{background:rgba(255,255,255,0.08);color:#fff}
+.db-nav a.act{background:#c3221f;color:#fff;font-weight:600}
+.db-nav a .ic{font-size:1.1rem;width:1.3rem;text-align:center;flex-shrink:0}
+.db-foot{padding:0.75rem;border-top:1px solid rgba(255,255,255,0.08)}
+.db-foot a{display:flex;align-items:center;gap:0.5rem;padding:0.4rem 0.75rem;border-radius:8px;color:rgba(255,255,255,0.5);text-decoration:none;font-size:0.78rem;transition:color 0.12s}
+.db-foot a:hover{color:#fff}
+.db-main{margin-left:240px;display:flex;flex-direction:column;min-height:100vh}
+.db-top{background:#16130f;color:#fff;display:flex;align-items:center;justify-content:space-between;padding:0.6rem 1.5rem;gap:1rem;flex-shrink:0}
+.db-top .left{display:flex;align-items:center;gap:1rem;font-size:0.82rem}
+.db-top .left a{color:rgba(255,255,255,0.7);text-decoration:none}
+.db-top .left a:hover{color:#fff}
+.db-top .right{display:flex;align-items:center;gap:1rem;font-size:0.82rem}
+.db-top .right .avatar{display:inline-flex;align-items:center;justify-content:center;width:2rem;height:2rem;border-radius:999px;background:#c3221f;color:#fff;font-weight:700;font-size:0.78rem}
+.db-body{flex:1;padding:1.5rem}
+.db-body .card{max-width:760px;margin-left:auto;margin-right:auto}
+.db-body h2{margin:0 0 0.15rem;font-size:1.5rem;font-weight:700}
+.db-body .sub{color:var(--muted);font-size:0.88rem;margin-bottom:1.5rem}
+.dbc{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:1rem}
+.dbc .c{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:1.4rem 1.5rem;transition:box-shadow 0.12s}
+.dbc .c:hover{box-shadow:0 8px 24px rgba(22,19,15,0.12)}
+.dbc .c .ic{font-size:1.8rem;margin-bottom:0.5rem}
+.dbc .c h3{margin:0 0 0.3rem;font-size:1rem;font-weight:600}
+.dbc .c p{margin:0;font-size:0.82rem;color:var(--muted);line-height:1.45}
+.dbc .c a{text-decoration:none;color:inherit;display:block}
+@media(max-width:900px){.db-side{width:56px}.db-side .db-logo{font-size:0;padding:1rem}.db-side .grp,.db-nav a span{display:none}.db-side .db-nav a{padding:0.65rem;justify-content:center}.db-main{margin-left:56px}.db-top{padding:0.5rem 0.75rem}.db-body{padding:1rem}.dbc{grid-template-columns:1fr}}
+
+/* Form extras */
+label.drop{display:flex;align-items:center;gap:0.75rem;padding:0.6rem 0.75rem;border:2px dashed var(--line);border-radius:10px;cursor:pointer;font-size:0.88rem;transition:border-color 0.12s}
+label.drop:hover{border-color:var(--gold)}
+label.drop .chip{background:var(--navy);color:#fff;padding:0.3rem 0.75rem;border-radius:6px;font-weight:600;font-size:0.8rem}
+label.drop .fname{color:var(--muted);font-size:0.85rem}
+label.drop .fname.empty{font-style:italic}
+label.drop input{display:none}
+label.chk{display:inline-flex;align-items:center;gap:0.5rem;font-weight:500;font-size:0.88rem;cursor:pointer}
+label.chk input[type=checkbox]{width:1.1rem;height:1.1rem;accent-color:#c3221f}
+.senderhead{margin-bottom:1rem}
+.senderhead h2{margin:0 0 0.2rem;font-size:1rem;font-weight:700}
+.senderhead p{margin:0;font-size:0.82rem;color:var(--muted)}
+.repair-head{display:grid;grid-template-columns:1fr 100px 100px 80px 30px;gap:0.5rem;margin:0.5rem 0;font-size:0.8rem;font-weight:600;color:var(--muted);text-transform:uppercase}
+.repair-row{display:grid;grid-template-columns:1fr 100px 100px 80px 30px;gap:0.5rem;align-items:center;margin-bottom:0.5rem}
+.repair-row .field{margin:0}
+input:disabled,select:disabled{opacity:0.3;cursor:not-allowed}
+</style></head><body><div class="db-side">
+  <div class="db-logo">Spyder<em>Docs</em></div>
+  <div class="db-nav">
+    ${grp("Management")}
+    ${nav("management", [["Dashboard", "/", "&#9679;"], ["History", "/history", "&#8986;"]])}
+    ${grp("Renewal Notices")}
+    ${nav("tools", [["Single Notice", "/single", "&#128221;"], ["Batch of Notices", "/batch", "&#128190;"]])}
+    ${grp("Tools")}
+    ${nav("tools2", [["Rent Fixation", "/fixation", "&#9879;"], ["Procuration", "/procuration", "&#9878;"], ["Cautionnement", "/cautionnement", "&#9878;"]])}
+    ${grp("Forms")}
+    ${nav("forms", [["TAL (English)", "/forms/en", "&#128196;"], ["TAL (Fran\u00e7ais)", "/forms/fr", "&#128196;"], ["APQ (English)", "/useful/apq/en", "&#128196;"], ["APQ (Fran\u00e7ais)", "/useful/apq/fr", "&#128196;"]])}
+  </div>
+  <div class="db-foot">
+    ${isAdm ? `<a href="/stats">&#9881; Usage Stats</a>` : ""}
+  </div>
+</div>
+<div class="db-main">
+  <div class="db-top">
+    <div class="left">
+      <a href="/">SpyderDocs</a>
+      ${isAdm ? `<a href="/stats">Stats</a>` : ""}
+    </div>
+    <div class="right">
+      <span class="avatar">${initials}</span>
+      <span>${user}</span>
+      <form method="post" action="/logout" style="margin:0"><button type="submit" style="background:none;border:none;color:rgba(255,255,255,0.7);cursor:pointer;font:inherit;font-size:0.82rem;padding:0">Sign out</button></form>
+    </div>
+  </div>
+  <div class="db-body">
+    ${bodyContent}
+  </div>
+</div></body></html>`;
+}
+
+// Password protection via a login page + signed session cookie (no browser popup).
+const crypto = require("crypto");
+let config = {};
+try {
+  const cfgPath = path.join(require("os").homedir(), ".spyderdocs", "config.json");
+  config = JSON.parse(fs.readFileSync(cfgPath, "utf8"));
+} catch (_) {}
+const AUTH_USER = process.env.AUTH_USER || config.auth_user || "nicola";
+const AUTH_PASS = process.env.AUTH_PASS || config.auth_pass || "";
+const AUTH_SECRET = process.env.AUTH_SECRET || config.auth_secret || "";
+// Fail hard if no signing secret is configured — the public fallback is a security hole.
+if (!AUTH_SECRET) {
+  console.error("AUTH_SECRET is not set. Set it via environment variable or ~/.spyderdocs/config.json");
+  process.exit(1);
+}
+// Additional users as comma-separated "user:password" pairs (see systemd/compose env).
+// AUTH_USER/AUTH_PASS stays the primary account; AUTH_USERS extends the list.
+function loadUsers() {
+  const users = {};
+  if (AUTH_USER && AUTH_PASS) users[AUTH_USER] = AUTH_PASS;
+  for (const pair of String(process.env.AUTH_USERS || "").split(",")) {
+    const i = pair.indexOf(":");
+    if (i > 0) users[pair.slice(0, i).trim()] = pair.slice(i + 1).trim();
+  }
+  return users;
+}
+const USERS = loadUsers();
+if (Object.keys(USERS).length === 0) {
+  console.error("No users configured. Set AUTH_USER/AUTH_PASS or AUTH_USERS.");
+  process.exit(1);
+}
+function esc(s){return String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;")}
+function safeEq(a, b) {
+  const ba = Buffer.from(String(a));
+  const bb = Buffer.from(String(b));
+  return ba.length === bb.length && crypto.timingSafeEqual(ba, bb);
+}
+const SESSION_COOKIE = "renewals_session";
+const SESSION_MAXAGE = 7 * 24 * 60 * 60 * 1000; // 7 days
+
+function signSession(user) {
+  const payload = Buffer.from(JSON.stringify({ u: user, exp: Date.now() + SESSION_MAXAGE })).toString("base64url");
+  const sig = crypto.createHmac("sha256", AUTH_SECRET).update(payload).digest("base64url");
+  return payload + "." + sig;
+}
+function verifySession(token) {
+  if (!token) return null;
+  const parts = token.split(".");
+  if (parts.length !== 2) return null;
+  const expected = crypto.createHmac("sha256", AUTH_SECRET).update(parts[0]).digest("base64url");
+  const a = Buffer.from(parts[1]);
+  const b = Buffer.from(expected);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+  try {
+    const data = JSON.parse(Buffer.from(parts[0], "base64url").toString("utf8"));
+    if (!data || data.exp < Date.now()) return null;
+    return data.u;
+  } catch {
+    return null;
+  }
+}
+function readCookie(req) {
+  const raw = req.headers.cookie || "";
+  for (const part of raw.split(";")) {
+    const i = part.indexOf("=");
+    if (i > 0 && part.slice(0, i).trim() === SESSION_COOKIE) return part.slice(i + 1).trim();
+  }
+  return null;
+}
+function isAuthed(req) {
+  return !!verifySession(readCookie(req));
+}
+function requireAuth(req, res, next) {
+  if (isAuthed(req)) return next();
+  if (req.path.startsWith("/favicon")) return next(); // icons are fine public
+  if (req.path.startsWith("/generate") || req.path.startsWith("/sample")) {
+    return res.status(401).json({ error: "Authentication required" });
+  }
+  return res.redirect("/login");
+}
+
+function loginPage(hasError) {
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Sign in - SpyderDocs</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&family=Playfair+Display:wght@600;700&display=swap" rel="stylesheet">
+<link rel="icon" type="image/png" sizes="32x32" href="/favicon-spyder-32.png">
+<link rel="icon" type="image/png" sizes="16x16" href="/favicon-spyder-16.png">
+<link rel="stylesheet" href="/static/style.css?v=5">
+<style>
+  body { min-height: 100vh; background: linear-gradient(160deg, #f3efe6 0%, var(--bg) 40%, #efe9dd 100%); display: flex; align-items: center; justify-content: center; padding: 1rem; }
+  .card { max-width: 25%; width: 100%; box-shadow: 0 18px 50px rgba(22,19,15,0.10); padding: 2.5rem 3.5rem 2rem; }
+  .brand { text-align: center; margin-bottom: 1.6rem; }
+  .brand .mark { font-family: var(--serif); font-weight: 700; font-size: 1.5rem; letter-spacing: -0.01em; }
+  .brand .mark em { font-style: normal; color: var(--gold); }
+  .brand .sub { font-size: 0.8rem; color: var(--muted); margin-top: 0.25rem; letter-spacing: 0.06em; text-transform: uppercase; }
+  .brand .tagline { font-size: 0.78rem; color: var(--muted); margin-top: 0.15rem; }
+  h1 { font-size: 1.15rem; font-weight: 700; margin: 0 0 1.2rem; text-align: center; }
+  label { display: block; font-size: 0.8rem; font-weight: 600; margin: 0 0 0.3rem; }
+  .field { margin-bottom: 1rem; }
+  button { width: 100%; margin-top: 0.4rem; padding: 1rem; font-size: 1.05rem; font-weight: 600; font-family: inherit; color: #fff; background: var(--gold); border: 0; border-radius: 8px; cursor: pointer; }
+  button:hover { background: #a8322f; }
+  .error { background: #f3ded7; color: #a8322f; border-radius: 8px; padding: 0.6rem 0.8rem; font-size: 0.85rem; margin-bottom: 1rem; text-align: center; }
+  .foot { margin-top: 1.6rem; text-align: center; font-size: 0.75rem; color: var(--muted); }
+</style>
+</head>
+<body>
+  <div class="card">
+    <div class="brand">
+      <div class="mark">Gestion <em>Spyder</em></div>
+      <div class="sub">Property Management</div>
+      <div class="tagline">Tools &middot; Notice Generation &middot; Document Templates &middot; Forms</div>
+    </div>
+    <h1>SpyderDocs</h1>
+    ${hasError ? '<div class="error">Incorrect username or password. Please try again.</div>' : ""}
+    <form method="post" action="/login" autocomplete="on">
+      <div class="field">
+        <label for="username">Username</label>
+        <input type="text" id="username" name="username" required autofocus autocomplete="username">
+      </div>
+      <div class="field">
+        <label for="password">Password</label>
+        <input type="password" id="password" name="password" required autocomplete="current-password">
+      </div>
+      <button type="submit">Sign in</button>
+    </form>
+    <div class="foot">Nicola Coppola &middot; nicola@gestionspyder.com</div>
+  </div>
+</body>
+</html>`;
+}
+
+const app = express();
+app.use(express.urlencoded({ extended: false }));
+app.use("/static", express.static(path.join(__dirname, "static")));
+
+// Public: login page + session endpoints.
+app.get("/login", (req, res) => {
+  if (isAuthed(req)) return res.redirect("/");
+  res.type("html").send(loginPage(req.query.error === "1"));
+});
+app.post("/login", (req, res) => {
+  const u = String(req.body.username || "");
+  const p = String(req.body.password || "");
+  if (Object.prototype.hasOwnProperty.call(USERS, u) && safeEq(USERS[u], p)) {
+    usage.logUsage({ type: "login", user: u });
+    res.setHeader(
+      "Set-Cookie",
+      SESSION_COOKIE + "=" + signSession(u) + "; HttpOnly; SameSite=Lax; Path=/; Max-Age=" + Math.floor(SESSION_MAXAGE / 1000)
+    );
+    return res.redirect("/");
+  }
+  usage.logUsage({ type: "login_fail", user: esc(u).slice(0, 20) });
+  return res.redirect("/login?error=1");
+});
+app.post("/logout", (req, res) => {
+  usage.logUsage({ type: "logout", user: verifySession(readCookie(req)) || "?" });
+  res.setHeader("Set-Cookie", SESSION_COOKIE + "=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0");
+  res.redirect("/login");
+});
+
+function statsPage(user, st) {
+  const rowsByUser = Object.entries(st.byUser).sort((a, b) => b[1].notices - a[1].notices);
+  const userRows = rowsByUser
+    .map(([u, v]) => `<tr><td>${esc(u)}</td><td>${v.logins}</td><td>${v.notices}</td><td>${v.procurations || 0}</td><td>${v.failed}</td></tr>`)
+    .join("");
+  const eventRows = st.recent
+    .map((r) => `<tr><td class="mono">${esc((r.ts || "").replace("T", " ").slice(0, 19))}</td><td>${esc(r.user || "?")}</td><td>${esc(r.type)}</td><td>${esc(r.format || "")}${r.lang ? " &middot; " + esc(r.lang) : ""}${r.count ? " &middot; " + r.count : ""}${r.pendingTal ? " &middot; TAL" : ""}</td></tr>`)
+    .join("");
+  return layout(user, "Usage Stats", "/stats", `<style>
+  .kpis { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:0.8rem; margin-bottom:1.6rem; }
+  .kpi { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:0.9rem 1rem; }
+  .kpi b { display:block; font-size:1.5rem; } .kpi span { color:var(--muted); font-size:0.78rem; }
+  .card { border-radius:12px; padding:1.1rem 1.2rem; }
+  .card h2 { margin:0 0 0.7rem; font-size:0.95rem; text-transform:uppercase; letter-spacing:0.04em; color:var(--muted); }
+  table { width:100%; border-collapse:collapse; font-size:0.88rem; }
+  th,td { text-align:left; padding:0.42rem 0.5rem; border-bottom:1px solid var(--line); }
+  th { color:var(--muted); font-size:0.75rem; text-transform:uppercase; letter-spacing:0.03em; }
+  .mono { font-family:ui-monospace,Menlo,Consolas,monospace; font-size:0.8rem; }
+  .err { color:var(--gold); font-weight:600; }
+</style>
+<h2>Usage Stats</h2>
+<div class="sub">Document generator &amp; property management tools</div>
+<div class="kpis">
+  <div class="kpi"><b>${st.totalNotices}</b><span>notices generated</span></div>
+  <div class="kpi"><b>${st.totalProcurations}</b><span>procurations</span></div>
+  <div class="kpi"><b>${st.totalLogins}</b><span>logins</span></div>
+  <div class="kpi"><b>${st.totalFailedLogins}</b><span>failed logins</span></div>
+  <div class="kpi"><b>${st.failedGenerations}</b><span>failed generations</span></div>
+  <div class="kpi"><b>${st.byFormat.pdf || 0} / ${st.byFormat.docx || 0}</b><span>PDF / Word</span></div>
+  <div class="kpi"><b>${st.tal.standard} / ${st.tal.pending}</b><span>standard / TAL notices</span></div>
+</div>
+<div class="card"><h2>By user</h2>
+  <table><tr><th>User</th><th>Logins</th><th>Notices</th><th>Procurations</th><th>Failed</th></tr>${userRows || "<tr><td colspan=5>No activity yet.</td></tr>"}</table>
+</div>
+<div class="card"><h2>Languages</h2>
+  <table><tr><th>Language</th><th>Generations</th></tr>
+  ${Object.entries(st.byLang).map(([l, n]) => `<tr><td>${l}</td><td>${n}</td></tr>`).join("") || "<tr><td colspan=2>No activity yet.</td></tr>"}</table>
+</div>
+<div class="card"><h2>Recent activity</h2>
+  <table><tr><th>Time (UTC)</th><th>User</th><th>Event</th><th>Details</th></tr>${eventRows || "<tr><td colspan=4>No activity yet.</td></tr>"}</table>
+</div>`);
+}
+
+app.get("/stats", requireAuth, (req, res) => {
+  const user = verifySession(readCookie(req));
+  if (user !== AUTH_USER) {
+    return res.status(403).send("Access denied — usage stats are visible to the primary account only.");
+  }
+  res.type("html").send(statsPage(user, usage.getStats()));
+});
+
+// Protect every other route: the page, generation, sample download.
+app.use(requireAuth);
+// ── Regenerate (re-download) ──
+app.post("/regenerate", express.json(), async (req, res) => {
+  const id = String(req.body?.id || "").trim();
+  if (!id) return res.status(400).send("Missing event id.");
+  const event = usage.getEventById(id);
+  if (!event) return res.status(404).send("Event not found.");
+  
+  const requestingUser = verifySession(readCookie(req));
+  if (requestingUser !== AUTH_USER && event.user !== requestingUser) {
+    return res.status(403).send("Access denied.");
+  }
+  
+  const params = event._params;
+  if (!params) return res.status(400).send("No parameters stored for this event.");
+  
+  const fmt = String(req.body?.fmt || event.format || "docx").toLowerCase() === "pdf" ? "pdf" : "docx";
+  
+  try {
+    let doc, base;
+    if (event.type === "cautionnement") {
+      function compA(num, st, u, ci, pr, pc){var p=[];if(num)p.push(num);if(st)p.push(st);if(u)p.push("#"+u);if(ci&&pr)p.push(ci+", "+pr+(pc?" "+pc:""));else if(ci)p.push(ci);else if(pr)p.push(pr);return p.join(" ");}
+      doc = buildCautionnement({
+        guarantor: params.guarantor || "",
+        dobDay: params.dobDay || "",
+        dobMonth: params.dobMonth || "",
+        dobYear: params.dobYear || "",
+        address: compA(params.addrNumber||"", params.addrStreet||"", params.addrUnit||"", params.addrCity||"", params.addrProv||"", params.addrPC||""),
+        phoneRes: params.phoneRes || "",
+        phoneCell: params.phoneCell || "",
+        employer: params.employer || "",
+        tenant: params.tenant || "",
+        tenant2: params.tenant2 || "",
+        leaseAddress: compA(params.leaseNumber||"", params.leaseStreet||"", params.leaseUnit||"", params.leaseCity||"", params.leaseProv||"", params.leasePC||""),
+        leaseDay: params.leaseDay || "",
+        leaseMonth: params.leaseMonth || "",
+        leaseYear: params.leaseYear || "",
+        maxRent: params.maxRent || "",
+      });
+      base = `Cautionnement_${(params.tenant || "regenerated").replace(/\W/g, "_")}`;
+    } else if (event.type === "procuration") {
+      doc = buildProcuration({
+        tenant: params.tenant || "",
+        tenant2: params.tenant2 || "",
+        dossier: params.dossier || "",
+        company: params.company || "",
+        signatory: params.signatory || "",
+      });
+      base = `Procuration_${(params.tenant || "regenerated").replace(/\W/g, "_")}`;
+    } else {
+      return res.status(400).send("Cannot regenerate " + event.type + " documents.");
+    }
+    
+    const workDir = fs.mkdtempSync(path.join(os.tmpdir(), "regen-"));
+    const outDir = path.join(workDir, "output");
+    fs.mkdirSync(outDir, { recursive: true });
+    const fpath = path.join(outDir, base + ".docx");
+    fs.writeFileSync(fpath, await Packer.toBuffer(doc));
+    
+    const { deliverSingle } = require("./lib");
+    // Need to copy the deliver-single logic since it accesses res
+    if (fmt === "pdf") {
+      const libreArgs = ["--headless", "--convert-to", "pdf", "--outdir", outDir, fpath];
+      try { require("child_process").execFileSync("libreoffice", libreArgs, { timeout: 30000 }); } catch(e) {}
+      const pdfPath = path.join(outDir, base + ".pdf");
+      if (fs.existsSync(pdfPath)) {
+        const stat = fs.statSync(pdfPath);
+        const fn = base + ".pdf";
+        res.set("Content-Disposition", `attachment; filename="${fn}"`);
+        res.set("Content-Type", "application/pdf");
+        res.set("Content-Length", stat.size);
+        fs.createReadStream(pdfPath).pipe(res).on("finish", () => fs.rmSync(workDir, { recursive: true, force: true }));
+        return;
+      }
+    }
+    const stat = fs.statSync(fpath);
+    const fn = base + ".docx";
+    res.set("Content-Disposition", `attachment; filename="${fn}"`);
+    res.set("Content-Type", "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+    res.set("Content-Length", stat.size);
+    fs.createReadStream(fpath).pipe(res).on("finish", () => fs.rmSync(workDir, { recursive: true, force: true }));
+  } catch (err) {
+    console.error("Regenerate error:", err);
+    if (!res.headersSent) res.status(500).send("Regeneration failed: " + err.message);
+  }
+});
+
+
+// ── Generation History ──
+app.get("/history", (req, res) => {
+  const user = verifySession(readCookie(req));
+  const typeFilter = req.query.type || "";
+  const isAdmin = user === AUTH_USER;
+  const events = usage.getHistory({ type: typeFilter || undefined, limit: 100, user: isAdmin ? undefined : user });
+  const fmtTime = ts => { const d = new Date(ts); return d.toLocaleString("en-CA", { timeZone: "America/Montreal" }); };
+
+  // Build filter dropdown
+  const typeOptions = ["", "login", "generate", "procuration", "cautionnement", "generate_fail", "login_fail"];
+  let opts = "";
+  for (const t of typeOptions) {
+    const label = t || "All types";
+    const sel = t === typeFilter ? " selected" : "";
+    opts += '<option value="' + esc(t) + '"' + sel + ">" + label + "</option>";
+  }
+
+  // Build event rows
+  let rows = "";
+  for (const e of events) {
+    const tagMap = {
+      login: { text: "Login", cls: "tag-login" },
+      login_fail: { text: "Fail", cls: "tag-fail" },
+      generate: { text: "Notice", cls: "tag-gen" },
+      procuration: { text: "Procuration", cls: "tag-proc" },
+      cautionnement: { text: "Cautionnement", cls: "tag-caut" },
+      generate_fail: { text: "Failed", cls: "tag-fail" }
+    };
+    const tl = tagMap[e.type] || { text: esc(e.type), cls: "" };
+    const detail = [];
+    if (e.format) detail.push(e.format.toUpperCase());
+    if (e.count) detail.push(e.count + " notice" + (e.count > 1 ? "s" : ""));
+    if (e.lang) detail.push(esc(e.lang));
+    if (e.tenant) detail.push(esc(e.tenant));
+    if (e.pendingTal) detail.push("TAL");
+    const ts = fmtTime(e.ts);
+    const canRedownload = e._params && ["cautionnement", "procuration"].includes(e.type);
+    let dlBtn = "";
+    if (canRedownload) {
+      const label = e.format === "pdf" ? "&#8595; PDF" : "&#8595; Word";
+      dlBtn = '<button class="dlbtn" data-id="' + esc(e._id) + '" data-fmt="' + esc(e.format || "docx") + '" onclick="redownload(this)">' + label + "</button>";
+    }
+    rows += '<tr><td class="mono">' + esc(ts) + '</td><td>' + esc(e.user || "?") + '</td><td><span class="tag ' + tl.cls + '">' + tl.text + '</span></td><td>' + detail.join(" &middot; ") + '</td><td style="text-align:right">' + dlBtn + "</td></tr>";
+  }
+  if (!rows) {
+    rows = '<tr><td colspan="5" style="text-align:center;padding:2rem;color:var(--muted)">No events yet.</td></tr>';
+  }
+
+  // Filter form + table HTML
+  const filterForm = '<form method="get" action="/history" class="filter-row" style="margin-bottom:1rem"><label class="lbl" for="type" style="display:inline;margin-right:0.5rem">Filter by type:</label><select id="type" name="type" onchange="this.form.submit()">' + opts + '</select> &nbsp;<a href="/history" style="color:var(--muted);font-size:0.8rem;text-decoration:none">clear</a></form>';
+
+  const tableHeader = '<table class="evt-table"><thead><tr><th>Time (Montreal)</th><th>User</th><th>Type</th><th>Details</th><th></th></tr></thead><tbody>';
+  const tableFooter = '</tbody></table>';
+
+  const body = '<div class="backlink" style="margin-top:1rem"><a href="/">&larr; Back to SpyderDocs</a></div>'
+    + '<h2>Generation History</h2>'
+    + '<div class="sub">All events &middot; most recent first</div>'
+    + filterForm
+    + tableHeader
+    + rows
+    + tableFooter;
+
+  res.type("html").send(layout(user, "Generation History", "/history", body));
+});
+
+
+app.get("/", (req, res) => {
+  const user = verifySession(readCookie(req));
+  const tools = [
+    { icon: "&#9879;", title: "Rent Fixation 2027", desc: "Calculate the TAL-004 per-unit adjustment &mdash; IPC, taxes, insurance, and major repairs.", url: "/fixation" },
+    { icon: "&#128221;", title: "Single Notice", desc: "One tenant at a time &mdash; fill the form and download the notice (Word or PDF).", url: "/single" },
+    { icon: "&#128190;", title: "Batch of Notices", desc: "Upload an Excel data sheet and generate many notices at once.", url: "/batch" },
+    { icon: "&#9878;", title: "Procuration", desc: "Mandate to represent the company before the TAL.", url: "/procuration" },
+    { icon: "&#9878;", title: "Cautionnement", desc: "Generate a lease guarantee (cautionnement de bail) for a guarantor.", url: "/cautionnement" },
+    { icon: "&#128196;", title: "TAL Forms (English)", desc: "Official TAL forms &mdash; Lease Annex, Repossession, and more.", url: "/forms/en" },
+    { icon: "&#128196;", title: "TAL Forms (Fran&ccedil;ais)", desc: "Formulaires officiels du TAL &mdash; Annexe au bail, fixation, et plus.", url: "/forms/fr" },
+    { icon: "&#128196;", title: "APQ Forms (English)", desc: "APQ forms &mdash; Non-payment Notice, Lease Assignment, Subletting.", url: "/useful/apq/en" },
+    { icon: "&#128196;", title: "APQ Forms (Fran&ccedil;ais)", desc: "Formulaires APQ &mdash; Avis de non-paiement, Cession de bail.", url: "/useful/apq/fr" },
+    { icon: "&#8986;", title: "Generation History", desc: "View and re-download past generations.", url: "/history" },
+  ];
+  const cards = tools.map(t => `<div class="c"><a href="${t.url}"><div class="ic">${t.icon}</div><h3>${t.title}</h3><p>${t.desc}</p></a></div>`).join("");
+  const body = `<h2>SpyderDocs</h2><div class="sub">Document generation &amp; property management tools</div><div class="dbc">${cards}</div>`;
+  res.type("html").send(layout(user, "Dashboard", "/", body));
+});
+
+app.get("/batch", (req, res) => {
+  const user = verifySession(readCookie(req));
+  res.type("html").send(layout(user, "Batch of Notices", "/batch", `
+<div class="card">
+      <form id="genForm" action="/generate" method="post" enctype="multipart/form-data">
+        <div class="senderhead">
+          <span class="eyebrow">Sender details</span>
+          <h2>Who is sending the notices?</h2>
+          <p>Applied to every notice in the batch &mdash; no sender columns needed in the data sheet.</p>
+        </div>
+
+        <div class="field">
+          <label class="lbl" for="entityName">Company name</label>
+          <input type="text" id="entityName" name="entityName" class="txt" placeholder="e.g. Gestion Spyder Inc.">
+        </div>
+        <div class="field">
+          <label class="lbl" for="entityAddress">Company address <span class="opt">(street)</span></label>
+          <input type="text" id="entityAddress" name="entityAddress" class="txt" placeholder="e.g. 12340 Place de la Minerve">
+        </div>
+        <div class="grid3">
+          <div class="field">
+            <label class="lbl" for="entityCity">City</label>
+            <input type="text" id="entityCity" name="entityCity" class="txt" placeholder="e.g. Montréal">
+          </div>
+          <div class="field">
+            <label class="lbl" for="entityProvince">Province</label>
+            <input type="text" id="entityProvince" name="entityProvince" class="txt" placeholder="e.g. QC">
+          </div>
+          <div class="field">
+            <label class="lbl" for="entityPostalCode">Postal code</label>
+            <input type="text" id="entityPostalCode" name="entityPostalCode" class="txt" placeholder="e.g. H4J 1X3" oninput="fmtPC(this)">
+          </div>
+        </div>
+        <div class="grid2">
+          <div class="field">
+            <label class="lbl" for="signatoryName">Sender name</label>
+            <input type="text" id="signatoryName" name="signatoryName" class="txt" placeholder="e.g. Nicola Coppola">
+          </div>
+          <div class="field">
+            <label class="lbl" for="signatoryTitle">Title</label>
+            <input type="text" id="signatoryTitle" name="signatoryTitle" class="txt" placeholder="e.g. Gestionnaire / Manager">
+          </div>
+          <div class="field">
+            <label class="lbl" for="contactPhone">Phone</label>
+            <input type="tel" id="contactPhone" name="contactPhone" class="txt" placeholder="e.g. 5145551234" onblur="fmtPhone(this)" onfocus="this.select()">
+          </div>
+          <div class="field">
+            <label class="lbl" for="contactEmail">Email</label>
+            <input type="email" id="contactEmail" name="contactEmail" class="txt" placeholder="e.g. nicola@gestionspyder.com">
+          </div>
+        </div>
+
+        <div class="field">
+          <label class="lbl" for="signatures">Signature image <span class="opt">(optional &mdash; appears on every notice)</span></label>
+          <label class="drop" for="signatures">
+            <span class="chip">Choose image</span>
+            <span class="fname empty" id="sigName">No image selected</span>
+            <input type="file" id="signatures" name="signatures" accept="image/*">
+          </label>
+          <div class="hint">PNG recommended, wide and short (300&ndash;500 &times; 100&ndash;150 px, ~3:1). Placed on every generated notice.</div>
+        </div>
+
+        <hr class="divider">
+
+        <div class="callout"><strong>Required:</strong> <a href="/sample">Download the sample data sheet</a> &mdash; <code>sample_data_template-2.xlsx</code> shows the columns, ready to fill in and upload.</div>
+
+        <div class="field">
+          <label class="lbl" for="dataFile">Data Sheet Upload <span class="opt">(.xlsx &mdash; one row per tenant)</span></label>
+          <label class="drop" for="dataFile">
+            <span class="chip">Choose file</span>
+            <span class="fname empty" id="dataName">No file selected</span>
+            <input type="file" id="dataFile" name="dataFile" accept=".xlsx" required>
+          </label>
+        </div>
+
+        <input type="hidden" id="fmt" name="format" value="docx">
+        <div class="btnrow">
+          <button type="button" class="go" id="btnDocx" data-format="docx">Generate Word (.docx)</button>
+          <button type="button" class="go gold" id="btnPdf" data-format="pdf">Generate PDF</button>
+        </div>
+        <div id="status"></div>
+      </form>
+
+      <details class="help">
+        <summary>What goes in the data sheet?</summary>
+        <div class="body">
+          Columns: <code>Language</code>, <code>Pending TAL Rent Fixation</code>, <code>Increase Percent (only if Pending TAL = Yes)</code>, <code>Notice Date</code>, <code>Tenant Name</code>, <code>Unit Number</code>, <code>Address Number</code>, <code>Street Name</code>, <code>City</code>, <code>Province</code>, <code>Postal Code</code>, <code>Current Lease End Date</code>, <code>Current Rent</code>, <code>New Rent</code>, <code>New Term Start</code>, <code>New Term End</code>, <code>Term Length (months)</code>.
+          <br><br>
+          Increase amount and percent are calculated automatically from Current / New Rent. Set <code>Pending TAL Rent Fixation</code> to <code>Yes</code> to use the Tribunal-pending wording. Any blank or placeholder field renders as a bracketed tag in the output, so a partially filled sheet still produces a readable draft. Sender details (company, address, name, title, phone, email) and the signature are filled in above and applied to every notice.
+        </div>
+      </details>
+    </div>
+
+    
+  </div>
+
+<script>
+  function fmtPhone(el){var v=el.value.replace(/\D/g,"");if(v.length===10){el.value="("+v.slice(0,3)+") "+v.slice(3,6)+"-"+v.slice(6)}else if(v.length>0&&v.length<10){el.value=v}}function fmtPC(el){var v=el.value.replace(/[^a-zA-Z0-9]/g,"").toUpperCase();if(v.length===6){el.value=v.slice(0,3)+" "+v.slice(3)}}
+(function () {
+    var dataInput = document.getElementById("dataFile");
+    var sigInput = document.getElementById("signatures");
+    var dataName = document.getElementById("dataName");
+    var sigName = document.getElementById("sigName");
+    var form = document.getElementById("genForm");
+    var btnDocx = document.getElementById("btnDocx");
+    var btnPdf = document.getElementById("btnPdf");
+    var status = document.getElementById("status");
+
+    function setBusy(b) {
+      btnDocx.disabled = b;
+      btnPdf.disabled = b;
+    }
+
+    dataInput.addEventListener("change", function () {
+      if (dataInput.files.length) {
+        dataName.textContent = dataInput.files[0].name;
+        dataName.classList.remove("empty");
+      } else {
+        dataName.textContent = "No file selected";
+        dataName.classList.add("empty");
+      }
+    });
+
+    sigInput.addEventListener("change", function () {
+      var n = sigInput.files.length;
+      if (n) {
+        sigName.textContent = n === 1 ? sigInput.files[0].name : n + " images selected";
+        sigName.classList.remove("empty");
+      } else {
+        sigName.textContent = "No images selected";
+        sigName.classList.add("empty");
+      }
+    });
+
+    function resetNames() {
+      dataInput.value = "";
+      sigInput.value = "";
+      dataName.textContent = "No file selected";
+      dataName.classList.add("empty");
+      sigName.textContent = "No image selected";
+      sigName.classList.add("empty");
+    }
+
+    function startGenerate(fmt) {
+      document.getElementById("fmt").value = fmt;
+      form.requestSubmit();
+    }
+    btnDocx.addEventListener("click", function () { startGenerate("docx"); });
+    btnPdf.addEventListener("click", function () { startGenerate("pdf"); });
+
+    form.addEventListener("submit", function (e) {
+      e.preventDefault();
+      var fmt = document.getElementById("fmt").value === "pdf" ? "PDF" : "Word";
+      status.textContent = fmt === "PDF"
+        ? "Generating PDFs\u2026 this can take a minute for a larger batch."
+        : "Generating Word documents\u2026 this usually takes a few seconds.";
+      status.className = "show busy";
+      setBusy(true);
+
+      fetch("/generate", { method: "POST", body: new FormData(form) })
+        .then(function (res) {
+          if (res.status === 401) {
+            window.location.href = "/login";
+            throw { status: 401, text: "Session expired" };
+          }
+          var warnings = res.headers.get("X-Generation-Warnings");
+          var count = res.headers.get("X-Notice-Count");
+          if (!res.ok) {
+            return res.text().then(function (t) {
+              throw { status: res.status, text: t };
+            });
+          }
+          return res.blob().then(function (blob) {
+            var url = URL.createObjectURL(blob);
+            var a = document.createElement("a");
+            a.href = url;
+            a.download = "renewal-notices.zip";
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            setTimeout(function () { URL.revokeObjectURL(url); }, 2000);
+            return { warnings: warnings, count: count };
+          });
+        })
+        .then(function (r) {
+          resetNames();
+          var msg = "Generate SUCCESS \u2014 " + (r.count || "N") + " notice(s) downloaded as " + fmt + ". Ready for the next batch.";
+          if (r.warnings) {
+            status.className = "show warn";
+            status.textContent = msg + " Warnings: " + decodeURIComponent(r.warnings);
+          } else {
+            status.className = "show ok";
+            status.textContent = msg;
+          }
+          setBusy(false);
+        })
+        .catch(function (err) {
+          // Keep the selected files so the user can fix the sheet and retry.
+          var detail = err && err.text ? " (" + err.status + ") " + err.text : " " + err;
+          status.textContent = "Generation failed" + detail;
+          status.className = "show err";
+          setBusy(false);
+        });
+    });
+  })();
+</script>
+`));
+});
+
+app.get("/single", (req, res) => {
+  const user = verifySession(readCookie(req));
+  res.type("html").send(layout(user, "Single Notice", "/single", `
+<form id="singleForm" enctype="multipart/form-data">
+      <input type="hidden" id="fmt" name="fmt" value="docx">
+
+      <div class="card">
+        <h2>Notice details</h2>
+        <div class="grid2">
+          <div class="field">
+            <label class="lbl" for="langFr">Language</label>
+            <label class="chk" style="margin-top:0.3rem;"><input type="checkbox" id="langFr" name="language" value="FR" checked><span class="box"></span>Français</label>
+            <label class="chk" style="margin-top:0.3rem;"><input type="checkbox" id="langEn" name="language" value="EN"><span class="box"></span>English</label>
+          </div>
+          <div style="display:flex;align-items:flex-start;padding-top:0.3rem;">
+            <p style="margin:0;font-size:0.9rem;color:#c32221;font-style:italic;line-height:1.4;">If Pending TAL = Yes, enter the desired (current) increase percent and leave rents blank. Otherwise enter current and new rent (increase is calculated automatically).</p>
+          </div>
+        </div>
+        <div class="field">
+          <label class="lbl" for="noticeDate">Notice date</label>
+          <input type="date" id="noticeDate" name="noticeDate" required>
+        </div>
+        <div class="field">
+          <label class="lbl" for="tenantName">Tenant name</label>
+          <input type="text" id="tenantName" name="tenantName" required placeholder="e.g. Jean Locataire">
+        </div>
+        <div class="grid3">
+          <div class="field">
+            <label class="lbl" for="unitNumber">Unit number <span class="opt">(optional)</span></label>
+            <input type="text" id="unitNumber" name="unitNumber" placeholder="e.g. 101">
+          </div>
+          <div class="field">
+            <label class="lbl" for="addressNumber">Address number</label>
+            <input type="text" id="addressNumber" name="addressNumber" required placeholder="e.g. 3320">
+          </div>
+          <div class="field">
+            <label class="lbl" for="streetName">Street name</label>
+            <input type="text" id="streetName" name="streetName" required placeholder="e.g. Boul. Le Carrefour">
+          </div>
+        </div>
+        <div class="grid3">
+          <div class="field">
+            <label class="lbl" for="city">City</label>
+            <input type="text" id="city" name="city" required placeholder="e.g. Laval">
+          </div>
+          <div class="field">
+            <label class="lbl" for="province">Province</label>
+            <input type="text" id="province" name="province" value="QC">
+          </div>
+          <div class="field">
+            <label class="lbl" for="postalCode">Postal code</label>
+            <input type="text" id="postalCode" name="postalCode" required placeholder="e.g. H1M 1A2" oninput="fmtPC(this)">
+          </div>
+        </div>
+        <div class="field">
+          <label class="lbl" for="leaseEnd">Current Lease Renewal Date</label>
+          <input type="date" id="leaseEnd" name="leaseEnd" required>
+          <div class="hint" id="termStartNote">New term starts automatically the day after.</div>
+        </div>
+        <div class="grid2">
+          <div class="field">
+            <label class="lbl" for="pendingTal">Pending TAL</label>
+            <label class="chk" style="margin-top:0.3rem;"><input type="checkbox" id="pendingTal" name="pendingTal" value="Yes"><span class="box"></span>Unresolved Prior Renewal</label>
+            <div class="hint" style="margin-top:0.5rem;color:#c32221;white-space:nowrap;font-size:0.85rem;">If checked, the rents below will not factor into the renewal notice.</div>
+          </div>
+          <div class="field">
+            <label class="lbl" for="increasePercent">Increase percent</label>
+            <input type="number" step="any" min="0" id="increasePercent" name="increasePercent" placeholder="e.g. 3.5">
+          </div>
+        </div>
+        <div class="grid3">
+          <div class="field">
+            <label class="lbl" for="currentRent">Current rent ($)</label>
+            <input type="number" step="any" min="0" id="currentRent" name="currentRent" placeholder="e.g. 1050">
+          </div>
+          <div class="field">
+            <label class="lbl" for="newRent">New rent ($)</label>
+            <input type="number" step="any" min="0" id="newRent" name="newRent" placeholder="e.g. 1100">
+          </div>
+          <div class="field">
+            <label class="lbl">Increase</label>
+            <div class="derived" id="rentPctDisplay">&mdash;</div>
+          </div>
+        </div>
+        <div class="grid2">
+          <div class="field">
+            <label class="lbl" for="termMonths">Term length (months)</label>
+            <input type="number" min="1" id="termMonths" name="termMonths" placeholder="e.g. 12">
+          </div>
+          <div class="field">
+            <label class="lbl">New term end</label>
+            <div class="derived" id="termEndDisplay">&mdash;</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Who is sending the notice?</h2>
+        <div class="field">
+          <label class="lbl" for="entityName">Company name</label>
+          <input type="text" id="entityName" name="entityName" placeholder="e.g. Gestion Spyder Inc.">
+        </div>
+        <div class="field">
+          <label class="lbl" for="entityAddress">Company address <span class="opt">(street)</span></label>
+          <input type="text" id="entityAddress" name="entityAddress" placeholder="e.g. 12340 Place de la Minerve">
+        </div>
+        <div class="grid3">
+          <div class="field">
+            <label class="lbl" for="entityCity">City</label>
+            <input type="text" id="entityCity" name="entityCity" placeholder="e.g. Montréal">
+          </div>
+          <div class="field">
+            <label class="lbl" for="entityProvince">Province</label>
+            <input type="text" id="entityProvince" name="entityProvince" placeholder="e.g. QC">
+          </div>
+          <div class="field">
+            <label class="lbl" for="entityPostalCode">Postal code</label>
+            <input type="text" id="entityPostalCode" name="entityPostalCode" placeholder="e.g. H4J 1X3" oninput="fmtPC(this)">
+          </div>
+        </div>
+        <div class="grid2">
+          <div class="field">
+            <label class="lbl" for="signatoryName">Sender name</label>
+            <input type="text" id="signatoryName" name="signatoryName" placeholder="e.g. Nicola Coppola">
+          </div>
+          <div class="field">
+            <label class="lbl" for="signatoryTitle">Title</label>
+            <input type="text" id="signatoryTitle" name="signatoryTitle" placeholder="e.g. Gestionnaire / Manager">
+          </div>
+        </div>
+        <div class="grid2">
+          <div class="field">
+            <label class="lbl" for="contactPhone">Phone</label>
+            <input type="text" id="contactPhone" name="contactPhone" placeholder="e.g. 5145551234" onblur="fmtPhone(this)" onfocus="this.select()">
+          </div>
+          <div class="field">
+            <label class="lbl" for="contactEmail">Email</label>
+            <input type="text" id="contactEmail" name="contactEmail" placeholder="e.g. nicola@gestionspyder.com">
+          </div>
+        </div>
+        <div class="field">
+          <label class="lbl" for="sigInput">Signature image <span class="opt">(PNG, optional)</span></label>
+          <label class="drop" for="sigInput">
+            <input type="file" id="sigInput" name="signatures" accept="image/png,image/jpeg" style="display:none">
+            <span class="chip">Choose image</span>
+            <span class="fname empty" id="sigName">No image selected</span>
+          </label>
+          <div class="hint">Transparent PNG works best &mdash; roughly 300&times;120 px at most.</div>
+        </div>
+
+      <div class="btnrow">
+          <button type="button" class="go" id="btnDocx">Generate Word (.docx)</button>
+          <button type="button" class="go gold" id="btnPdf">Generate PDF</button>
+      </div>
+      <div id="status"></div>
+    </div>
+    </form>
+
+    
+  </div>
+
+<script>
+  function fmtPC(el){var v=el.value.replace(/[^a-zA-Z0-9]/g,"").toUpperCase();if(v.length===6){el.value=v.slice(0,3)+" "+v.slice(3)}}
+(function () {
+    var form = document.getElementById("singleForm");
+    var btnDocx = document.getElementById("btnDocx");
+    var btnPdf = document.getElementById("btnPdf");
+    var status = document.getElementById("status");
+    var sigInput = document.getElementById("sigInput");
+    var sigName = document.getElementById("sigName");
+    
+    // Language checkboxes: mutually exclusive
+    var langFr = document.getElementById("langFr");
+    var langEn = document.getElementById("langEn");
+    if (langFr && langEn) {
+      langFr.addEventListener("change", function() { if (this.checked) langEn.checked = false; });
+      langEn.addEventListener("change", function() { if (this.checked) langFr.checked = false; });
+    }
+    
+    // Pending TAL: disable current/new rent when checked, disable increasePercent when NOT checked
+    var pendingTalChk = document.getElementById("pendingTal");
+    var currentRentInput = document.getElementById("currentRent");
+    var newRentInput = document.getElementById("newRent");
+    var increasePercentInput = document.getElementById("increasePercent");
+    if (pendingTalChk && currentRentInput && newRentInput && increasePercentInput) {
+      function updateFieldDisabled() {
+        currentRentInput.disabled = pendingTalChk.checked;
+        newRentInput.disabled = pendingTalChk.checked;
+        increasePercentInput.disabled = !pendingTalChk.checked; // Inverse: disable when NOT checked
+      }
+      pendingTalChk.addEventListener("change", updateFieldDisabled);
+      updateFieldDisabled(); // Set initial state
+    }
+
+    function setBusy(b) { btnDocx.disabled = b; btnPdf.disabled = b; }
+
+    var rentPctDisplay = document.getElementById("rentPctDisplay");
+    var leaseEndInput = document.getElementById("leaseEnd");
+    var termStartNote = document.getElementById("termStartNote");
+    var termMonthsInput = document.getElementById("termMonths");
+    var termEndDisplay = document.getElementById("termEndDisplay");
+
+    function updateRentPct() {
+      var cur = parseFloat(currentRentInput.value);
+      var neu = parseFloat(newRentInput.value);
+      if (isFinite(cur) && isFinite(neu) && cur > 0) {
+        var pct = ((neu - cur) / cur) * 100;
+        rentPctDisplay.textContent = (Math.round(pct * 100) / 100).toFixed(2).replace(/\.00$/, "") + " %";
+      } else {
+        rentPctDisplay.textContent = "\u2014";
+      }
+    }
+    currentRentInput.addEventListener("input", updateRentPct);
+    newRentInput.addEventListener("input", updateRentPct);
+
+    function fmtDate(d) {
+      var p = function (n) { return (n < 10 ? "0" : "") + n; };
+      return d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate());
+    }
+    function termEndFromMonths(start, months) {
+      // start + N months, then back to the last day of the previous month (day 0)
+      var y = start.getFullYear(), m = start.getMonth() + months;
+      return new Date(y + Math.floor(m / 12), (m % 12), 0);
+    }
+    function updateTermHints() {
+      if (leaseEndInput.value) {
+        var d = new Date(leaseEndInput.value + "T00:00:00");
+        d.setDate(d.getDate() + 1);
+        termStartNote.textContent = "New term starts " + fmtDate(d) + " (the day after).";
+      } else {
+        termStartNote.textContent = "New term starts automatically the day after.";
+      }
+      var months = parseInt(termMonthsInput.value, 10);
+      if (months > 0 && d) {
+        var end = termEndFromMonths(d, months);
+        termEndDisplay.textContent = fmtDate(end);
+      } else {
+        termEndDisplay.textContent = "\u2014";
+      }
+    }
+    leaseEndInput.addEventListener("change", updateTermHints);
+    termMonthsInput.addEventListener("input", updateTermHints);
+
+    sigInput.addEventListener("change", function () {
+      if (sigInput.files.length) {
+        sigName.textContent = sigInput.files[0].name;
+        sigName.classList.remove("empty");
+      } else {
+        sigName.textContent = "No image selected";
+        sigName.classList.add("empty");
+      }
+    });
+
+    function startGenerate(fmt) {
+      document.getElementById("fmt").value = fmt;
+      form.requestSubmit();
+    }
+    btnDocx.addEventListener("click", function () { startGenerate("docx"); });
+    btnPdf.addEventListener("click", function () { startGenerate("pdf"); });
+
+    form.addEventListener("submit", function (e) {
+      e.preventDefault();
+      var fmt = document.getElementById("fmt").value === "pdf" ? "PDF" : "Word";
+      status.textContent = fmt === "PDF" ? "Generating PDF\\u2026 this can take a minute." : "Generating Word document\\u2026";
+      status.className = "show busy";
+      setBusy(true);
+
+      fetch("/generate-single", { method: "POST", body: new FormData(form) })
+        .then(function (res) {
+          if (res.status === 401) { window.location.href = "/login"; throw { status: 401, text: "Session expired" }; }
+          var warnings = res.headers.get("X-Generation-Warnings");
+          var count = res.headers.get("X-Notice-Count");
+          if (!res.ok) {
+            return res.text().then(function (t) { throw { status: res.status, text: t }; });
+          }
+          return res.blob().then(function (blob) {
+            var url = URL.createObjectURL(blob);
+            var a = document.createElement("a");
+            var cd = res.headers.get("Content-Disposition") || "";
+            var m = cd.match(/filename="?([^";]+)"?/i);
+            a.href = url;
+            a.download = m ? m[1] : (fmt === "PDF" ? "renewal-notice.pdf" : "renewal-notice.docx");
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            setTimeout(function () { URL.revokeObjectURL(url); }, 2000);
+            return { warnings: warnings, count: count };
+          });
+        })
+        .then(function (r) {
+          sigInput.value = "";
+          sigName.textContent = "No image selected";
+          sigName.classList.add("empty");
+          var msg = "Generate SUCCESS \\u2014 " + (r.count || "1") + " notice downloaded as " + fmt + ".";
+          if (r.warnings) {
+            status.className = "show warn";
+            status.textContent = msg + " Warnings: " + decodeURIComponent(r.warnings);
+          } else {
+            status.className = "show ok";
+            status.textContent = msg;
+          }
+          setBusy(false);
+        })
+        .catch(function (err) {
+          var detail = err && err.text ? " (" + err.status + ") " + err.text : " " + err;
+          status.textContent = "Generation failed" + detail;
+          status.className = "show err";
+          setBusy(false);
+        });
+    });
+  })();
+</script>
+`));
+});
+
+app.get("/procuration", (req, res) => {
+  const user = verifySession(readCookie(req));
+  const body = `
+<form id="procForm">
+    <input type="hidden" id="fmt" name="fmt" value="docx">
+    <div class="card">
+      <h2>Dossier</h2>
+      <div class="field">
+        <label class="lbl" for="tenant">Tenant 1 (partie au dossier)</label>
+        <input type="text" id="tenant" name="tenant" required placeholder="e.g. Rose-Marie Mastropietro">
+      </div>
+      <div class="field">
+        <label class="lbl" for="tenant2">Tenant 2 <span class="opt">(optional)</span></label>
+        <input type="text" id="tenant2" name="tenant2" placeholder="e.g. Giovanni Mastropietro">
+      </div>
+      <div class="field">
+        <label class="lbl" for="dossier">Dossier number</label>
+        <input type="text" id="dossier" name="dossier" placeholder="e.g. 671955">
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Soci&eacute;t&eacute; &amp; signataire</h2>
+      <div class="field">
+        <label class="lbl" for="company">Company name</label>
+        <input type="text" id="company" name="company" placeholder="e.g. 1777777 Canada Inc.">
+      </div>
+      <div class="grid2">
+        <div class="field">
+          <label class="lbl" for="signatory">Signatory name</label>
+          <input type="text" id="signatory" name="signatory" placeholder="e.g. John Smith">
+        </div>
+        <div class="field">
+          <label class="lbl" for="signatoryTitle">Signatory title</label>
+          <input type="text" id="signatoryTitle" name="signatoryTitle" placeholder="e.g. Pr&eacute;sident.">
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Mandataire</h2>
+      <div class="grid3">
+        <div class="field">
+          <label class="lbl" for="honorific">Title</label>
+          <select id="honorific" name="honorific">
+            <option value="Monsieur">Monsieur</option>
+            <option value="Madame">Madame</option>
+            <option value="">&mdash; none &mdash;</option>
+          </select>
+        </div>
+        <div class="field">
+          <label class="lbl" for="mandataire">Mandataire name</label>
+          <input type="text" id="mandataire" name="mandataire" placeholder="e.g. Nicola Coppola">
+        </div>
+        <div class="field">
+          <label class="lbl" for="mandataireTitle">Mandataire title</label>
+          <input type="text" id="mandataireTitle" name="mandataireTitle" placeholder="e.g. Mandataire">
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Date</h2>
+      <div class="grid3">
+        <div class="field">
+          <label class="lbl" for="day">Day</label>
+          <input type="number" min="1" max="31" id="day" name="day" placeholder="e.g. 15">
+        </div>
+        <div class="field">
+          <label class="lbl" for="month">Month</label>
+          <select id="month" name="month">
+            <option value="">&mdash; month &mdash;</option>
+            <option>janvier</option><option>f&eacute;vrier</option><option>mars</option>
+            <option>avril</option><option>mai</option><option>juin</option>
+            <option>juillet</option><option>ao&ucirc;t</option><option>septembre</option>
+            <option>octobre</option><option>novembre</option><option>d&eacute;cembre</option>
+          </select>
+        </div>
+        <div class="field">
+          <label class="lbl" for="year">Year</label>
+          <input type="number" min="2000" max="2100" id="year" name="year" placeholder="e.g. 2026">
+        </div>
+      </div>
+      <div class="btnrow">
+          <button type="button" class="go" id="btnDocx">Generate Word (.docx)</button>
+          <button type="button" class="go gold" id="btnPdf">Generate PDF</button>
+        </div>
+        <div id="status"></div>
+    </div>
+  </form>
+</div>
+<script>
+  (function () {
+    var form = document.getElementById("procForm");
+    var btnDocx = document.getElementById("btnDocx");
+    var btnPdf = document.getElementById("btnPdf");
+    var status = document.getElementById("status");
+    function setBusy(b) { btnDocx.disabled = b; btnPdf.disabled = b; }
+    function startGenerate(fmt) {
+      document.getElementById("fmt").value = fmt;
+      status.textContent = fmt === "pdf" ? "Generating PDF\\u2026 this can take a minute." : "Generating Word document\\u2026";
+      status.className = "show busy";
+      setBusy(true);
+      fetch("/procuration/generate", { method: "POST", body: new FormData(form) })
+        .then(function (res) {
+          if (res.status === 401) { window.location.href = "/login"; throw { status: 401, text: "Session expired" }; }
+          if (!res.ok) { return res.text().then(function (t) { throw { status: res.status, text: t }; }); }
+          return res.blob().then(function (blob) {
+            var url = URL.createObjectURL(blob);
+            var a = document.createElement("a");
+            var cd = res.headers.get("Content-Disposition") || "";
+            var m = cd.match(/filename="?([^";]+)"?/i);
+            a.href = url;
+            a.download = m ? m[1] : (fmt === "pdf" ? "procuration.pdf" : "procuration.docx");
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            setTimeout(function () { URL.revokeObjectURL(url); }, 2000);
+          });
+        })
+        .then(function () {
+          status.textContent = "Procuration generated and downloaded.";
+          status.className = "show ok";
+          setBusy(false);
+        })
+        .catch(function (err) {
+          var detail = err && err.text ? " (" + err.status + ") " + err.text : " " + err;
+          status.textContent = "Generation failed" + detail;
+          status.className = "show err";
+          setBusy(false);
+        });
+    }
+    btnDocx.addEventListener("click", function () { startGenerate("docx"); });
+    btnPdf.addEventListener("click", function () { startGenerate("pdf"); });
+    form.addEventListener("submit", function (e) { e.preventDefault(); startGenerate("docx"); });
+  })();
+</script>
+`;
+  res.type("html").send(layout(user, "Procuration", "/procuration", body));
+});
+
+app.post(
+  "/procuration/generate",
+  upload.none(),
+  async (req, res) => {
+    const workDir = fs.mkdtempSync(path.join(os.tmpdir(), "procuration-"));
+    const outDir = path.join(workDir, "output");
+    fs.mkdirSync(outDir, { recursive: true });
+    try {
+      const tenant = String(req.body?.tenant || "").trim();
+      if (!tenant) {
+        cleanup(workDir);
+        return res.status(400).send("Tenant name is required.");
+      }
+      const doc = buildProcuration({
+        tenant,
+        tenant2: String(req.body?.tenant2 || "").trim(),
+        dossier: String(req.body?.dossier || "").trim(),
+        company: String(req.body?.company || "").trim() || "Société Immobilière Latella Enr.",
+        signatory: String(req.body?.signatory || "").trim(),
+        signatoryTitle: String(req.body?.signatoryTitle || "").trim(),
+        mandataire: String(req.body?.mandataire || "").trim(),
+        mandataireTitle: String(req.body?.mandataireTitle || "").trim(),
+        honorific: String(req.body?.honorific ?? "Monsieur").trim(),
+        day: Number(req.body?.day) || "",
+        month: String(req.body?.month || "").trim(),
+        year: Number(req.body?.year) || new Date().getFullYear(),
+      });
+      const today = new Date();
+      const ymd = today.toISOString().slice(0, 10);
+      const base = `Procuration_${sanitizeFilename(tenant)}_${sanitizeFilename(String(req.body?.dossier || "").trim() || "dossier")}_${ymd}`;
+      const fpath = path.join(outDir, base + ".docx");
+      fs.writeFileSync(fpath, await Packer.toBuffer(doc));
+      const format = String(req.body?.fmt || "docx").toLowerCase() === "pdf" ? "pdf" : "docx";
+      usage.logUsage({ type: "procuration", user: verifySession(readCookie(req)) || "?", format, tenant }, { tenant, tenant2: req.body?.tenant2, dossier: req.body?.dossier, company: req.body?.company, signatory: req.body?.signatory, format });
+      await deliverSingle(res, [fpath], outDir, format, 1, []);
+    } catch (err) {
+      console.error(err);
+      if (!res.headersSent) res.status(500).send("Error generating procuration: " + err.message);
+    } finally {
+      res.on("finish", () => cleanup(workDir));
+    }
+  }
+);
+
+app.post(
+  "/generate-single",
+  upload.fields([{ name: "signatures", maxCount: 1 }]),
+  async (req, res) => {
+    const workDir = fs.mkdtempSync(path.join(os.tmpdir(), "renewal-single-"));
+    const outDir = path.join(workDir, "output");
+    const assetsDir = path.join(workDir, "assets");
+    fs.mkdirSync(outDir, { recursive: true });
+    fs.mkdirSync(assetsDir, { recursive: true });
+
+    try {
+      const sigUpload = req.files?.signatures?.[0];
+      const signatureImage = sigUpload ? fs.readFileSync(sigUpload.path) : undefined;
+      const sender = senderFromBody(req.body);
+
+      // A renewal's new term starts the day AFTER the current lease ends — compute it
+      // (never ask the user for dates determined by other fields). Term end derives
+      // from the months entered: start + N months, then back to the previous month's
+      // last day (day 0) — e.g. 2027-07-01 + 12 months -> 2028-06-30.
+      const leaseEndDate = dateFromInput(req.body?.leaseEnd);
+      const newTermStartDate = leaseEndDate
+        ? new Date(leaseEndDate.getFullYear(), leaseEndDate.getMonth(), leaseEndDate.getDate() + 1)
+        : undefined;
+      const termMonthsNum = parseInt(req.body?.termMonths, 10);
+      let newTermEndDate;
+      if (newTermStartDate && termMonthsNum > 0) {
+        const y = newTermStartDate.getFullYear(), m = newTermStartDate.getMonth() + termMonthsNum;
+        newTermEndDate = new Date(y + Math.floor(m / 12), m % 12, 0);
+      }
+
+      // One "virtual sheet row" — same shape coerceRow() expects, so all the
+      // existing merge/template logic runs unchanged.
+      const row = {
+        "Language": req.body?.language === "EN" ? "EN" : "FR",
+        "Pending TAL Rent Fixation": req.body?.pendingTal === "Yes" ? "Yes" : "No",
+        "Notice Date": dateFromInput(req.body?.noticeDate),
+        "Tenant Name": req.body?.tenantName,
+        "Unit Number": req.body?.unitNumber || "",
+        "Address Number": req.body?.addressNumber || "",
+        "Street Name": req.body?.streetName || "",
+        "City": req.body?.city || "",
+        "Province": req.body?.province || "QC",
+        "Postal Code": req.body?.postalCode || "",
+        "Current Lease End Date": leaseEndDate,
+        "Current Rent": req.body?.currentRent,
+        "New Rent": req.body?.newRent,
+        "Increase Amount": "",
+        "Increase Percent (only if Pending TAL = Yes)": req.body?.increasePercent,
+        "New Term Start": newTermStartDate,
+        "New Term End": newTermEndDate,
+        "Term Length (months)": req.body?.termMonths,
+      };
+
+      const { count, files, warnings } = await generateRows([row], outDir, assetsDir, signatureImage, sender);
+
+      if (count === 0) {
+        cleanup(workDir);
+        return res.status(400).send("No notice generated — Tenant Name is required.");
+      }
+
+      const format = String(req.body?.format || "docx").toLowerCase() === "pdf" ? "pdf" : "docx";
+      usage.logUsage({
+        type: "generate", user: verifySession(readCookie(req)) || "?",
+        format, count: 1, lang: row.Language || "?",
+        pendingTal: (row["Pending TAL Rent Fixation"] === "Yes"),
+      }, { tenant: row["Tenant Name"], format, lang: row.Language, unit: row["Unit Number"] });
+      await deliverSingle(res, files, outDir, format, count, warnings);
+    } catch (err) {
+      console.error(err);
+      if (!res.headersSent) res.status(500).send("Error generating notice: " + err.message);
+    } finally {
+      res.on("finish", () => cleanup(workDir));
+    }
+  }
+);
+
+app.post(
+  "/generate",
+  upload.fields([
+    { name: "dataFile", maxCount: 1 },
+    { name: "signatures", maxCount: 1 },
+  ]),
+  async (req, res) => {
+    const dataFileUpload = req.files?.dataFile?.[0];
+    if (!dataFileUpload) {
+      return res.status(400).send("No data sheet uploaded.");
+    }
+
+    const workDir = fs.mkdtempSync(path.join(os.tmpdir(), "renewal-"));
+    const outDir = path.join(workDir, "output");
+    const assetsDir = path.join(workDir, "assets");
+    fs.mkdirSync(outDir, { recursive: true });
+    fs.mkdirSync(assetsDir, { recursive: true });
+
+    try {
+      // Move the uploaded data sheet into the work dir with its original name.
+      const dataFilePath = path.join(workDir, dataFileUpload.originalname);
+      fs.renameSync(dataFileUpload.path, dataFilePath);
+
+      // Batch-level signature: read it into memory so it applies to every generated notice
+      // (eliminates the per-row "Signature Image Path" column from the data sheet).
+      const sigUpload = req.files?.signatures?.[0];
+      const signatureImage = sigUpload ? fs.readFileSync(sigUpload.path) : undefined;
+
+      // Batch-level sender details (filled on the site) — overrides the per-row columns.
+      const sender = senderFromBody(req.body);
+
+      const { count, files, warnings, summary } = await generateNotices(dataFilePath, outDir, assetsDir, signatureImage, sender);
+
+      if (count === 0) {
+        cleanup(workDir);
+        return res.status(400).send("No notices generated — check that Tenant Name is filled in for at least one row.");
+      }
+
+      const format = String(req.body?.format || "docx").toLowerCase() === "pdf" ? "pdf" : "docx";
+
+      usage.logUsage({
+        type: "generate", user: verifySession(readCookie(req)) || "?",
+        format, count, lang: "mixed",
+        talPending: (summary || {}).talPending || 0,
+        talStandard: (summary || {}).talStandard || 0,
+        langs: (summary || {}).langs || {},
+      });
+
+      // PDF mode: convert each generated .docx with LibreOffice headless, so the PDF is
+      // layout-identical to the Word file (same engine Word would print with).
+      await deliverZip(res, files, outDir, format, count, warnings);
+    } catch (err) {
+      console.error(err);
+      if (!res.headersSent) res.status(500).send("Error generating notices: " + err.message);
+    } finally {
+      res.on("finish", () => cleanup(workDir));
+    }
+  }
+);
+
+function cleanup(dir) {
+  fs.rm(dir, { recursive: true, force: true }, () => {});
+}
+
+// Compose the batch-level sender object from the site's sender form fields.
+// The company address is built from the split street / city / province / postal fields.
+function senderFromBody(body) {
+  const cityLine = [body?.entityCity, body?.entityProvince, body?.entityPostalCode]
+    .filter(Boolean)
+    .join(" ");
+  const composedAddress = [body?.entityAddress, cityLine].filter(Boolean).join(", ");
+  return {
+    entityName: body?.entityName,
+    entityAddress: composedAddress,
+    signatoryName: body?.signatoryName,
+    signatoryTitle: body?.signatoryTitle,
+    contactPhone: body?.contactPhone,
+    contactEmail: body?.contactEmail,
+  };
+}
+
+// Local-midnight date from a YYYY-MM-DD input (avoids UTC off-by-one in negative TZs).
+function dateFromInput(s) {
+  if (!s) return undefined;
+  const m = String(s).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return undefined;
+  return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+}
+
+// Convert generated .docx files to PDF with LibreOffice (headless, isolated profile).
+async function convertToPdf(files, outDir) {
+  const loProfile = path.join(os.tmpdir(), "lo_" + Date.now());
+  const converted = [];
+  for (const f of files) {
+    await execFileP(
+      "libreoffice",
+      [
+        "--headless", "--norestore",
+        "-env:UserInstallation=file://" + loProfile,
+        "--convert-to", "pdf",
+        "--outdir", outDir,
+        f,
+      ],
+      { timeout: 120000 }
+    );
+    converted.push(f.replace(/\.docx$/i, ".pdf"));
+  }
+  return converted;
+}
+
+// Batch delivery: convert to PDF if requested, then zip + stream to the client.
+async function deliverZip(res, files, outDir, format, count, warnings) {
+  let deliverFiles = files;
+  if (format === "pdf") {
+    deliverFiles = await convertToPdf(files, outDir);
+  }
+
+  res.setHeader("Content-Type", "application/zip");
+  res.setHeader("Content-Disposition", 'attachment; filename="renewal-notices.zip"');
+  res.setHeader("X-Notice-Count", String(count));
+  if (warnings.length) {
+    res.setHeader("X-Generation-Warnings", encodeURIComponent(warnings.join(" | ")));
+  }
+
+  const archive = archiver("zip", { zlib: { level: 9 } });
+  archive.on("error", (err) => {
+    throw err;
+  });
+  archive.pipe(res);
+  for (const f of deliverFiles) archive.file(f, { name: path.basename(f) });
+  await archive.finalize();
+}
+
+// Single-notice delivery: convert to PDF if requested, then send the ONE file
+// directly — a single notice doesn't need a zip wrapper.
+async function deliverSingle(res, files, outDir, format, count, warnings) {
+  let deliverFiles = files;
+  if (format === "pdf") {
+    deliverFiles = await convertToPdf(files, outDir);
+  }
+  const file = deliverFiles[0];
+  res.setHeader("Content-Type", format === "pdf" ? "application/pdf" : "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+  res.setHeader("X-Notice-Count", String(count));
+  if (warnings.length) {
+    res.setHeader("X-Generation-Warnings", encodeURIComponent(warnings.join(" | ")));
+  }
+  res.download(file, path.basename(file));
+}
+
+// ── Cautionnement (Lease Guarantee) ──
+
+app.get("/cautionnement", (req, res) => {
+  const user = verifySession(readCookie(req));
+  const body = `<form id="cautForm">
+<input type="hidden" id="fmt" name="fmt" value="docx">
+
+<div class="card">
+  <h2>Endosseur</h2>
+  <div class="field">
+    <label class="lbl" for="guarantor">Nom complet de l&rsquo;endosseur</label>
+    <input type="text" id="guarantor" name="guarantor" placeholder="e.g. Jean Tremblay">
+  </div>
+  <div class="grid3">
+    <div class="field"><label class="lbl" for="dobDay">Date de naissance &mdash; jour</label><input type="number" min="1" max="31" id="dobDay" name="dobDay" placeholder="e.g. 15"></div>
+    <div class="field"><label class="lbl" for="dobMonth">Mois</label>
+      <select id="dobMonth" name="dobMonth">
+        <option value="">&mdash; mois &mdash;</option>
+        <option>janvier</option><option>f&eacute;vrier</option><option>mars</option>
+        <option>avril</option><option>mai</option><option>juin</option>
+        <option>juillet</option><option>ao&ucirc;t</option><option>septembre</option>
+        <option>octobre</option><option>novembre</option><option>d&eacute;cembre</option>
+      </select>
+    </div>
+    <div class="field"><label class="lbl" for="dobYear">Ann&eacute;e</label><input type="number" min="1900" max="2100" id="dobYear" name="dobYear" placeholder="e.g. 1980"></div>
+  </div>
+  <div class=\"field\"><label class=\"lbl\" for=\"address_no\">Adresse de la caution</label></div>
+  <div class=\"grid3\">
+    <div class=\"field\"><label class=\"lbl\" for=\"addrUnit\">No. unit&#233; <span class=\"opt\">(optionnel)</span></label><input type=\"text\" id=\"addrUnit\" name=\"addrUnit\" placeholder=\"e.g. 101\"></div>
+    <div class=\"field\"><label class=\"lbl\" for=\"addrNumber\">No. civique</label><input type=\"text\" id=\"addrNumber\" name=\"addrNumber\" placeholder=\"e.g. 1234\"></div>
+    <div class=\"field\"><label class=\"lbl\" for=\"addrStreet\">Rue</label><input type=\"text\" id=\"addrStreet\" name=\"addrStreet\" placeholder=\"e.g. rue Principale\"></div>
+  </div>
+  <div class=\"grid3\">
+    <div class=\"field\"><label class=\"lbl\" for=\"addrCity\">Ville</label><input type=\"text\" id=\"addrCity\" name=\"addrCity\" placeholder=\"e.g. Laval\"></div>
+    <div class=\"field\"><label class=\"lbl\" for=\"addrProv\">Province</label><input type=\"text\" id=\"addrProv\" name=\"addrProv\" value=\"QC\"></div>
+    <div class=\"field\"><label class=\"lbl\" for=\"addrPC\">Code postal</label><input type=\"text\" id=\"addrPC\" name=\"addrPC\" placeholder=\"e.g. H1M 1A2\" oninput=\"fmtPC(this)\"></div>
+  </div>
+  <div class="grid2">
+    <div class="field"><label class="lbl" for="phoneRes">T&eacute;l&eacute;phone r&eacute;sidence</label><input type="text" id="phoneRes" name="phoneRes" placeholder="e.g. 5145551234" onblur="fmtPhone(this)" onfocus="this.select()"></div>
+    <div class="field"><label class="lbl" for="phoneCell">Cellulaire</label><input type="text" id="phoneCell" name="phoneCell" placeholder="e.g. 5145551234" onblur="fmtPhone(this)" onfocus="this.select()"></div>
+  </div>
+  <div class="field"><label class="lbl" for="employer">Employeur</label><input type="text" id="employer" name="employer" placeholder="e.g. Gestion Spyder Inc."></div>
+</div>
+
+<div class="card">
+  <h2>Locataire &amp; garantie</h2>
+  <div class="field"><label class="lbl" for="tenant">Locataire</label><input type="text" id="tenant" name="tenant" required placeholder="e.g. Rose-Marie Mastropietro"></div>
+  <div class="field"><label class="lbl" for="tenant2">Locataire 2 <span class="opt">(optionnel)</span></label><input type="text" id="tenant2" name="tenant2" placeholder="e.g. Giovanni Mastropietro"></div>
+  <div class="field"><label class="lbl" for="leaseAddress__unit">Adresse du logement lou&eacute;</label></div>
+  <div class=\"grid3\">
+      <div class=\"field\"><label class=\"lbl\" for=\"leaseUnit\">No. unit&eacute; <span class=\"opt\">(optionnel)</span></label><input type=\"text\" id=\"leaseUnit\" name=\"leaseUnit\" placeholder=\"e.g. 104\"></div>
+      <div class=\"field\"><label class=\"lbl\" for=\"leaseNumber\">No. civique</label><input type=\"text\" id=\"leaseNumber\" name=\"leaseNumber\" placeholder=\"e.g. 7211\"></div>
+      <div class=\"field\"><label class=\"lbl\" for=\"leaseStreet\">Rue</label><input type=\"text\" id=\"leaseStreet\" name=\"leaseStreet\" placeholder=\"e.g. ave. Fielding\"></div>
+    </div>
+    <div class=\"grid3\">
+      <div class=\"field\"><label class=\"lbl\" for=\"leaseCity\">Ville</label><input type=\"text\" id=\"leaseCity\" name=\"leaseCity\" placeholder=\"e.g. Laval\"></div>
+      <div class=\"field\"><label class=\"lbl\" for=\"leaseProv\">Province</label><input type=\"text\" id=\"leaseProv\" name=\"leaseProv\" value=\"QC\"></div>
+      <div class=\"field\"><label class=\"lbl\" for=\"leasePC\">Code postal</label><input type=\"text\" id=\"leasePC\" name=\"leasePC\" placeholder=\"e.g. H7T 0B7\" oninput=\"fmtPC(this)\"></div>
+    </div>
+  <div class="grid3">
+    <div class="field"><label class="lbl" for="leaseDay">Date du bail &mdash; jour</label><input type="number" min="1" max="31" id="leaseDay" name="leaseDay" placeholder="e.g. 1"></div>
+    <div class="field"><label class="lbl" for="leaseMonth">Mois</label>
+      <select id="leaseMonth" name="leaseMonth">
+        <option value="">&mdash; mois &mdash;</option>
+        <option>janvier</option><option>f&eacute;vrier</option><option>mars</option>
+        <option>avril</option><option>mai</option><option>juin</option>
+        <option>juillet</option><option>ao&ucirc;t</option><option>septembre</option>
+        <option>octobre</option><option>novembre</option><option>d&eacute;cembre</option>
+      </select>
+    </div>
+    <div class="field"><label class="lbl" for="leaseYear">Ann&eacute;e</label><input type="number" min="2000" max="2100" id="leaseYear" name="leaseYear" placeholder="e.g. 2026"></div>
+  </div>
+  <div class="field"><label class="lbl" for="maxRent">Montant maximum du loyer garanti ($/mois)</label><input type="text" inputmode="decimal" id="maxRent" name="maxRent" placeholder="e.g. 1500"></div>
+
+<div class="btnrow">
+  <button type="button" class="go" id="btnDocx">G&eacute;n&eacute;rer Word (.docx)</button>
+  <button type="button" class="go gold" id="btnPdf">G&eacute;n&eacute;rer PDF</button>
+</div>
+<div id="status"></div>
+</div>
+</form>
+
+<script>
+function fmtPhone(el){var v=el.value.replace(/\D/g,"");if(v.length===10){el.value="("+v.slice(0,3)+") "+v.slice(3,6)+"-"+v.slice(6)}else if(v.length>0&&v.length<10){el.value=v}}function fmtPC(el){var v=el.value.replace(/[^a-zA-Z0-9]/g,"").toUpperCase();if(v.length===6){el.value=v.slice(0,3)+" "+v.slice(3)}}
+(function(){
+  var form = document.getElementById("cautForm");
+  var btnDocx = document.getElementById("btnDocx");
+  var btnPdf = document.getElementById("btnPdf");
+  var status = document.getElementById("status");
+  function setBusy(b){ btnDocx.disabled = b; btnPdf.disabled = b; }
+  function startGenerate(fmt){
+    document.getElementById("fmt").value = fmt;
+    status.textContent = fmt === "pdf" ? "G&eacute;n&eacute;ration du PDF&hellip;" : "G&eacute;n&eacute;ration du document&hellip;";
+    status.className = "show busy";
+    setBusy(true);
+    fetch("/cautionnement/generate", { method: "POST", body: new FormData(form) })
+      .then(function(r){
+        if(r.status === 401){ window.location.href = "/login"; throw {}; }
+        if(!r.ok) return r.text().then(function(t){ throw {status: r.status, text: t}; });
+        return r.blob().then(function(blob){
+          var url = URL.createObjectURL(blob);
+          var a = document.createElement("a");
+          var cd = r.headers.get("Content-Disposition") || "";
+          var m = cd.match(/filename="?([^";]+)"?/i);
+          a.href = url;
+          a.download = m ? m[1] : (fmt === "pdf" ? "Cautionnement.pdf" : "Cautionnement.docx");
+          document.body.appendChild(a); a.click(); a.remove();
+          setTimeout(function(){ URL.revokeObjectURL(url); }, 2000);
+        });
+      })
+      .then(function(){
+        status.textContent = "Document g&eacute;n&eacute;r&eacute; et t&eacute;l&eacute;charg&eacute;.";
+        status.className = "show ok";
+        setBusy(false);
+      })
+      .catch(function(err){
+        var detail = err && err.text ? " (" + err.status + ") " + err.text : " " + err;
+        status.textContent = "G&eacute;n&eacute;ration &eacute;chou&eacute;e" + detail;
+        status.className = "show err";
+        setBusy(false);
+      });
+  }
+  btnDocx.addEventListener("click", function(){ startGenerate("docx"); });
+  btnPdf.addEventListener("click", function(){ startGenerate("pdf"); });
+  form.addEventListener("submit", function(e){ e.preventDefault(); startGenerate("docx"); });
+})();
+</script>`;
+  res.type("html").send(layout(user, "Cautionnement du bail", "/cautionnement", body));
+});
+
+app.post("/cautionnement/generate", requireAuth, upload.none(), async (req, res) => {
+  const workDir = fs.mkdtempSync(path.join(os.tmpdir(), "caut-"));
+  const outDir = path.join(workDir, "output");
+  fs.mkdirSync(outDir, { recursive: true });
+  try {
+    const tenant = String(req.body?.tenant || "").trim();
+    if (!tenant) { cleanup(workDir); return res.status(400).send("Tenant name is required."); }
+    
+  function composeAddr(num, street, unit, city, prov, pc) {
+    var parts = [];
+    if (num) parts.push(num);
+    if (street) parts.push(street);
+    if (unit) parts.push("#" + unit);
+    if (city && prov) parts.push(city + ", " + prov + (pc ? " " + pc : ""));
+    else if (city) parts.push(city);
+    else if (prov) parts.push(prov);
+    return parts.join(" ");
+  }
+
+const doc = buildCautionnement({
+      guarantor: String(req.body?.guarantor || "").trim(),
+      dobDay: String(req.body?.dobDay || "").trim(),
+      dobMonth: String(req.body?.dobMonth || "").trim(),
+      dobYear: String(req.body?.dobYear || "").trim(),
+      address: composeAddr(req.body?.addrNumber || "", req.body?.addrStreet || "", req.body?.addrUnit || "", req.body?.addrCity || "", req.body?.addrProv || "", req.body?.addrPC || ""),
+      phoneRes: String(req.body?.phoneRes || "").trim(),
+      phoneCell: String(req.body?.phoneCell || "").trim(),
+      employer: String(req.body?.employer || "").trim(),
+      tenant,
+      tenant2: String(req.body?.tenant2 || "").trim(),
+      leaseAddress: composeAddr(req.body?.leaseNumber || "", req.body?.leaseStreet || "", req.body?.leaseUnit || "", req.body?.leaseCity || "", req.body?.leaseProv || "", req.body?.leasePC || ""),
+      leaseDay: String(req.body?.leaseDay || "").trim(),
+      leaseMonth: String(req.body?.leaseMonth || "").trim(),
+      leaseYear: String(req.body?.leaseYear || "").trim(),
+      maxRent: String(req.body?.maxRent || "").trim(),
+    });
+    const sanitized = sanitizeFilename(tenant);
+    const base = `Cautionnement_${sanitized}_${new Date().toISOString().slice(0, 10)}`;
+    const fpath = path.join(outDir, base + ".docx");
+    fs.writeFileSync(fpath, await Packer.toBuffer(doc));
+    const format = String(req.body?.fmt || "docx").toLowerCase() === "pdf" ? "pdf" : "docx";
+    usage.logUsage({ type: "cautionnement", user: verifySession(readCookie(req)) || "?", format, tenant }, { tenant, tenant2: req.body?.tenant2, leaseNumber: req.body?.leaseNumber, leaseStreet: req.body?.leaseStreet, leaseUnit: req.body?.leaseUnit, leaseCity: req.body?.leaseCity, leaseProv: req.body?.leaseProv, leasePC: req.body?.leasePC, leaseDay: req.body?.leaseDay, leaseMonth: req.body?.leaseMonth, leaseYear: req.body?.leaseYear, guarantor: req.body?.guarantor, dobDay: req.body?.dobDay, dobMonth: req.body?.dobMonth, dobYear: req.body?.dobYear, addrNumber: req.body?.addrNumber, addrStreet: req.body?.addrStreet, addrUnit: req.body?.addrUnit, addrCity: req.body?.addrCity, addrProv: req.body?.addrProv, addrPC: req.body?.addrPC, phoneRes: req.body?.phoneRes, phoneCell: req.body?.phoneCell, employer: req.body?.employer, maxRent: req.body?.maxRent, format });
+    await deliverSingle(res, [fpath], outDir, format, 1, []);
+  } catch (err) {
+    console.error(err);
+    if (!res.headersSent) res.status(500).send("Error g&eacute;n&eacute;rant le cautionnement: " + err.message);
+  } finally {
+    res.on("finish", () => cleanup(workDir));
+  }
+});
+
+// ── TAL Rent Fixation (TAL-004) calculator ──
+
+const FIXATION_IPC = 3.10;
+
+app.get("/fixation", (req, res) => {
+  const user = verifySession(readCookie(req));
+  res.type("html").send(layout(user, "Rent Fixation 2027", "/fixation", `<form id="fixForm">
+
+<div class="card">
+  <h2>Target Unit</h2>
+  <div class="grid2">
+    <div class="field">
+      <label class="lbl" for="address">Address</label>
+      <input type="text" id="address" name="address" placeholder="e.g. 1234 Any Street">
+    </div>
+    <div class="field">
+      <label class="lbl" for="unit">Unit no.</label>
+      <input type="text" id="unit" name="unit" placeholder="e.g. 101">
+    </div>
+  </div>
+  <div class="grid3">
+    <div class="field">
+      <label class="lbl" for="currentRent">Current monthly rent ($)</label>
+      <input type="text" inputmode="decimal" id="currentRent" name="currentRent" placeholder="e.g. $1,000.00" required>
+    </div>
+    <div class="field">
+      <label class="lbl" for="totalUnits">Total dwelling units</label>
+      <input type="number" min="1" id="totalUnits" name="totalUnits" placeholder="e.g. 24">
+    </div>
+    <div class="field">
+      <label class="lbl" for="ipcPct">IPC (%) <span class="opt">(default ${FIXATION_IPC}%)</span></label>
+      <input type="number" step="0.01" id="ipcPct" name="ipcPct" value="${FIXATION_IPC}">
+    </div>
+  </div>
+</div>
+
+<div class="card">
+  <h2>Building Income (December 2026)</h2>
+  <p style="color:var(--muted);font-size:0.85rem;margin:0.15rem 0 1rem;">Enter the number of units and total monthly rent for each category.</p>
+  <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:0 1rem;">
+    <div style="font-weight:600;font-size:0.82rem;color:var(--muted);padding:0.3rem 0;"></div>
+    <div style="font-weight:600;font-size:0.82rem;color:var(--muted);padding:0.3rem 0;">Units</div>
+    <div style="font-weight:600;font-size:0.82rem;color:var(--muted);padding:0.3rem 0;">Monthly rent ($)</div>
+
+    <div style="padding:0.25rem 0;font-size:0.9rem;">Rented dwellings</div>
+    <div class="field" style="margin:0"><input type="number" min="0" id="rentedUnits" placeholder="e.g. 23"></div>
+    <div class="field" style="margin:0"><input type="text" inputmode="decimal" min="0" id="rentedTotalRent" placeholder="e.g. $24,000.00"></div>
+
+    <div style="padding:0.25rem 0;font-size:0.9rem;">Vacant dwellings</div>
+    <div class="field" style="margin:0"><input type="number" min="0" id="vacantUnits" placeholder="e.g. 1"></div>
+    <div class="field" style="margin:0"><input type="text" inputmode="decimal" min="0" id="vacantTotalRent" placeholder="e.g. $1,000.00"></div>
+
+    <div style="padding:0.25rem 0;font-size:0.9rem;">Non-residential spaces</div>
+    <div class="field" style="margin:0"><input type="number" min="0" id="commercialUnits" placeholder="e.g. 1"></div>
+    <div class="field" style="margin:0"><input type="text" inputmode="decimal" min="0" id="commercialTotalRent" placeholder="e.g. $0.00"></div>
+  </div>
+</div>
+
+<div class="card">
+  <h2>Taxes &amp; Insurance</h2>
+  <p style="color:var(--muted);font-size:0.85rem;margin:0.15rem 0 1rem;">Enter the annual amounts for the current year and the prior year.</p>
+  <div class="grid3">
+    <div class="field">
+      <label class="lbl" for="taxMunicipalCurrent">Municipal Taxes (2027)</label>
+      <input type="text" inputmode="decimal" id="taxMunicipalCurrent" placeholder="e.g. $21,000.00">
+    </div>
+    <div class="field">
+      <label class="lbl" for="taxMunicipalPrior">Prior (2026)</label>
+      <input type="text" inputmode="decimal" id="taxMunicipalPrior" placeholder="e.g. $20,500.00">
+    </div>
+    <div class="field"></div>
+  </div>
+  <div class="grid3">
+    <div class="field">
+      <label class="lbl" for="taxSchoolCurrent">School Taxes (2026-2027)</label>
+      <input type="text" inputmode="decimal" id="taxSchoolCurrent" placeholder="e.g. $2,000.00">
+    </div>
+    <div class="field">
+      <label class="lbl" for="taxSchoolPrior">Prior (2025-2026)</label>
+      <input type="text" inputmode="decimal" id="taxSchoolPrior" placeholder="e.g. $19,500.00">
+    </div>
+    <div class="field"></div>
+  </div>
+  <div class="grid3">
+    <div class="field">
+      <label class="lbl" for="insuranceCurrent">Insurance (@ Dec. 31st 2026)</label>
+      <input type="text" inputmode="decimal" id="insuranceCurrent" placeholder="e.g. $11,000.00">
+    </div>
+    <div class="field">
+      <label class="lbl" for="insurancePrior">Prior (@ Dec. 31st 2025)</label>
+      <input type="text" inputmode="decimal" id="insurancePrior" placeholder="e.g. $10,500.00">
+    </div>
+    <div class="field"></div>
+  </div>
+</div>
+
+<div class="card">
+  <h2>Major Repairs or Improvements (Performed in 2026)</h2>
+  <p style="color:var(--muted);font-size:0.85rem;margin:0.15rem 0 1rem;">Add each expense on a separate line.</p>
+  <div class="repair-head"><span>Description of Repair</span><span>Cost $</span><span>Aid $ (if applicable)</span><span>Units (affected)</span><span></span></div>
+  <div id="repairContainer"></div>
+  <button type="button" id="addRepair" style="font-size:0.85rem;padding:0.4rem 0.8rem;border:1px dashed var(--line);background:none;border-radius:8px;cursor:pointer;color:var(--muted);">&plus; Add repair</button>
+</div>
+
+<div class="btnrow">
+  <button type="submit" class="go" id="calcBtn">Calculate adjustment</button>
+</div>
+</form>
+
+<div id="results"></div>
+
+<script>
+window.fmt$ = function(n){return "$" + Number(n).toLocaleString("en-US", {minimumFractionDigits:2, maximumFractionDigits:2});};
+window.un$ = function(v){return v.replace(/[$ ,]/g, "");};
+(function(){
+  var f = document.getElementById("fixForm"), rb = document.getElementById("calcBtn"), rx = document.getElementById("results");
+  var rc = document.getElementById("repairContainer");
+  var rIdx = 0;
+    function fmt$(n) { return window.fmt$(n); }
+    function un$(v) { return window.un$(v); }
+    function bindCurrency(el) {
+    el.addEventListener("focus", function(){ this.value = un$(this.value); });
+    el.addEventListener("blur", function(){ if (this.value) this.value = fmt$(un$(this.value)); });
+  }
+  function addRow(desc, amt, aid, units){
+    var i = rIdx++;
+    var d = document.createElement("div"); d.className = "repair-row"; d.dataset.idx = i;
+    d.innerHTML =
+      '<div class="field"><input type="text" data-field="desc" placeholder="Description (e.g. Windows)" value="' + (desc||"") + '"></div>' +
+      '<div class="field"><input type="text" data-field="amount" placeholder="Cost $" value="' + (amt||"") + '"></div>' +
+      '<div class="field"><input type="text" data-field="aid" placeholder="Aid $" value="' + (aid||"") + '"></div>' +
+      '<div class="field"><input type="number" min="1" data-field="units" placeholder="Units" value="' + (units||"1") + '"></div>' +
+      '<button type="button" class="rclose" onclick="this.parentElement.remove()">&times;</button>';
+    bindCurrency(d.querySelector("[data-field=amount]"));
+    bindCurrency(d.querySelector("[data-field=aid]"));
+    rc.appendChild(d);
+  }
+  document.getElementById("addRepair").onclick = function(){ addRow(); };
+  // Start with 1 empty row
+  addRow("", "", "", 1);
+
+  // Bind currency formatting to all dollar fields
+  bindCurrency(document.getElementById("currentRent"));
+  bindCurrency(document.getElementById("rentedTotalRent"));
+  bindCurrency(document.getElementById("vacantTotalRent"));
+  bindCurrency(document.getElementById("commercialTotalRent"));
+  bindCurrency(document.getElementById("taxMunicipalCurrent"));
+  bindCurrency(document.getElementById("taxMunicipalPrior"));
+  bindCurrency(document.getElementById("taxSchoolCurrent"));
+  bindCurrency(document.getElementById("taxSchoolPrior"));
+  bindCurrency(document.getElementById("insuranceCurrent"));
+  bindCurrency(document.getElementById("insurancePrior"));
+
+  f.onsubmit = function(e){
+    e.preventDefault(); rb.disabled = true; rb.textContent = "Calculating\u2026";
+    var body = {
+      address: document.getElementById("address").value || "",
+      unit: document.getElementById("unit").value || "",
+      currentRent: parseFloat(un$(document.getElementById("currentRent").value)) || 0,
+      totalUnits: parseInt(document.getElementById("totalUnits").value) || 1,
+      ipcPct: parseFloat(document.getElementById("ipcPct").value) || 3.10,
+      rentedUnits: parseInt(document.getElementById("rentedUnits").value) || 0,
+      rentedTotalRent: parseFloat(un$(document.getElementById("rentedTotalRent").value)) || 0,
+      vacantUnits: parseInt(document.getElementById("vacantUnits").value) || 0,
+      vacantTotalRent: parseFloat(un$(document.getElementById("vacantTotalRent").value)) || 0,
+      commercialUnits: parseInt(document.getElementById("commercialUnits").value) || 0,
+      commercialTotalRent: parseFloat(un$(document.getElementById("commercialTotalRent").value)) || 0,
+      taxMunicipalCurrent: parseFloat(un$(document.getElementById("taxMunicipalCurrent").value)) || 0,
+      taxMunicipalPrior: parseFloat(un$(document.getElementById("taxMunicipalPrior").value)) || 0,
+      taxSchoolCurrent: parseFloat(un$(document.getElementById("taxSchoolCurrent").value)) || 0,
+      taxSchoolPrior: parseFloat(un$(document.getElementById("taxSchoolPrior").value)) || 0,
+      insuranceCurrent: parseFloat(un$(document.getElementById("insuranceCurrent").value)) || 0,
+      insurancePrior: parseFloat(un$(document.getElementById("insurancePrior").value)) || 0,
+      majorRepairs: []
+    };
+    rc.querySelectorAll(".repair-row").forEach(function(row){
+      var d = row.querySelector("[data-field=desc]").value;
+      var a = parseFloat(un$(row.querySelector("[data-field=amount]").value)) || 0;
+      var aid = parseFloat(un$(row.querySelector("[data-field=aid]").value)) || 0;
+      var u = parseInt(row.querySelector("[data-field=units]").value) || 1;
+      if (a > 0) body.majorRepairs.push({description:d, amount:a, aid:aid, units:u});
+    });
+    fetch("/fixation/generate", { method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body) })
+      .then(function(r){ return r.json(); })
+      .then(function(d){
+              var rr = d.rentRoll, t = d.total;
+              rx.innerHTML =
+                '<div class="card" style="margin-bottom:1rem;"><h2>Building Income (December 2026)</h2>' +
+                '<table style="width:100%;border-collapse:collapse;font-size:0.9rem;">' +
+                '<tr><td style="padding:0.25rem 0">Rented dwellings</td><td style="text-align:right">'+rr.rentedUnits+' units</td><td style="text-align:right;font-weight:600">$'+rr.rentedTotalRent.toFixed(2)+'</td></tr>' +
+                '<tr><td style="padding:0.25rem 0">Vacant dwellings</td><td style="text-align:right">'+rr.vacantUnits+' units</td><td style="text-align:right;font-weight:600">$'+rr.vacantTotalRent.toFixed(2)+'</td></tr>' +
+                (rr.commercialUnits > 0 ? '<tr><td style="padding:0.25rem 0">Non-residential spaces</td><td style="text-align:right">'+rr.commercialUnits+' units</td><td style="text-align:right;font-weight:600">$'+rr.commercialTotalRent.toFixed(2)+'</td></tr>' : '') +
+                '<tr style="border-top:1px solid var(--line)"><td style="padding:0.45rem 0;font-weight:700">Building total</td><td style="text-align:right"></td><td style="text-align:right;font-weight:700">$'+rr.totalMonthlyRent.toFixed(2)+' /mo</td></tr>' +
+                '<tr><td style="padding:0.25rem 0"></td><td style="text-align:right"></td><td style="text-align:right;color:var(--muted);font-size:0.8rem">$'+rr.annualRentRoll.toFixed(2)+' /yr</td></tr>' +
+                '</table></div>' +
+                '<div class="card"><h2>Adjustment Result</h2>' +
+                '<table style="width:100%;border-collapse:collapse;font-size:0.9rem;">' +
+                '<tr><td style="padding:0.4rem 0">Base adjustment (IPC)</td><td style="text-align:right;font-weight:600">$'+t.baseAdjMonthly.toFixed(2)+'</td></tr>' +
+                '<tr><td style="padding:0.4rem 0">Taxes &amp; Insurance</td><td style="text-align:right;font-weight:600">$'+t.taxesInsAdjMonthly.toFixed(2)+'</td></tr>' +
+                '<tr><td style="padding:0.4rem 0">Major repairs (2026)</td><td style="text-align:right;font-weight:600">$'+t.repairsAdjMonthly.toFixed(2)+'</td></tr>' +
+                '<tr style="border-top:2px solid var(--gold)"><td style="padding:0.6rem 0;font-weight:700">Total monthly adjustment</td><td style="text-align:right;font-weight:700;color:var(--gold);font-size:1.1rem">$'+t.totalAdjMonthly.toFixed(2)+'</td></tr>' +
+                '<tr><td style="padding:0.4rem 0">New monthly rent</td><td style="text-align:right;font-weight:700;font-size:1.1rem">$'+t.newRent.toFixed(2)+'</td></tr>' +
+                '<tr><td style="padding:0.4rem 0">Increase %</td><td style="text-align:right;font-weight:600">'+(t.increasePct*100).toFixed(2)+' %</td></tr>' +
+                          '</table>' +
+                                                    '<div class="btnrow" style="margin-top:1.2rem">' +
+                                                    '<button type="button" class="go" onclick="downloadPdf()">Download PDF Summary</button>' +
+                                                                              '<button type="button" class="go" style="background:var(--ink)" onclick="downloadDocx()">Download Word</button>' +
+                                                    '</div></div>' ;
+        rx.className = "show";
+        window.scrollTo({top:rx.offsetTop-20,behavior:"smooth"});
+      })
+      .catch(function(err){ rx.innerHTML = '<div class="card" style="background:#fdf0ee;color:#8f2a27;"><p>Error: ' + err.message + '</p></div>'; rx.className = "show"; })
+      .then(function(){ rb.disabled = false; rb.textContent = "Calculate adjustment"; });
+  };
+})();
+function downloadFix(fmt) {
+  var body = {
+    address: document.getElementById("address").value || "",
+    unit: document.getElementById("unit").value || "",
+    currentRent: parseFloat(un$(document.getElementById("currentRent").value)) || 0,
+    totalUnits: parseInt(document.getElementById("totalUnits").value) || 1,
+    ipcPct: parseFloat(document.getElementById("ipcPct").value) || 3.10,
+    rentedUnits: parseInt(document.getElementById("rentedUnits").value) || 0,
+    rentedTotalRent: parseFloat(un$(document.getElementById("rentedTotalRent").value)) || 0,
+    vacantUnits: parseInt(document.getElementById("vacantUnits").value) || 0,
+    vacantTotalRent: parseFloat(un$(document.getElementById("vacantTotalRent").value)) || 0,
+    commercialUnits: parseInt(document.getElementById("commercialUnits").value) || 0,
+    commercialTotalRent: parseFloat(un$(document.getElementById("commercialTotalRent").value)) || 0,
+    taxMunicipalCurrent: parseFloat(un$(document.getElementById("taxMunicipalCurrent").value)) || 0,
+    taxMunicipalPrior: parseFloat(un$(document.getElementById("taxMunicipalPrior").value)) || 0,
+    taxSchoolCurrent: parseFloat(un$(document.getElementById("taxSchoolCurrent").value)) || 0,
+    taxSchoolPrior: parseFloat(un$(document.getElementById("taxSchoolPrior").value)) || 0,
+    insuranceCurrent: parseFloat(un$(document.getElementById("insuranceCurrent").value)) || 0,
+    insurancePrior: parseFloat(un$(document.getElementById("insurancePrior").value)) || 0,
+    majorRepairs: [],
+    fmt: fmt
+  };
+  document.querySelectorAll(".repair-row").forEach(function(row){
+    var a = parseFloat(un$(row.querySelector("[data-field=amount]").value)) || 0;
+    if (a > 0) body.majorRepairs.push({
+      description: row.querySelector("[data-field=desc]").value,
+      amount: a,
+      aid: parseFloat(un$(row.querySelector("[data-field=aid]").value)) || 0,
+      units: parseInt(row.querySelector("[data-field=units]").value) || 1
+    });
+  });
+  var btn = document.querySelector(".btnrow .go");
+  if (btn) btn.disabled = true;
+  var addr_slug = (document.getElementById("address").value || "property").replace(/[^a-zA-Z0-9-]/g, "_").replace(/_+/g, "_").replace(/^_|_$/g, "").substring(0, 30) || "property";
+  var unt_slug = (document.getElementById("unit").value || "unit").replace(/[^a-zA-Z0-9-]/g, "_").replace(/_+/g, "_").replace(/^_|_$/g, "") || "unit";
+  fetch("/fixation/download", { method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body) })
+    .then(function(r){ if(!r.ok) throw Error(r.statusText); return r.blob(); })
+    .then(function(blob){
+      var a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = fmt === "pdf" ? addr_slug + "_" + unt_slug + "_TAL_Rent_Fixation_Summary.pdf" : addr_slug + "_" + unt_slug + "_TAL_Rent_Fixation_Summary.docx";
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(function(){ URL.revokeObjectURL(a.href); }, 2000);
+      if (btn) btn.disabled = false;
+    })
+    .catch(function(err){ alert("Download failed: " + err.message); if (btn) btn.disabled = false; });
+}
+function downloadPdf() { downloadFix("pdf"); }
+function downloadDocx() { downloadFix("docx"); }
+</script>`));
+});
+
+app.post("/fixation/generate", requireAuth, express.json(), (req, res) => {
+  try {
+    const result = calculate(req.body);
+    usage.logUsage({ type: "fixation", user: verifySession(readCookie(req)) || "?" });
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.post("/fixation/download", requireAuth, express.json(), async (req, res) => {
+  try {
+    const result = calculate(req.body);
+    const doc = buildSummary(result);
+    const workDir = fs.mkdtempSync(path.join(os.tmpdir(), "fixpdf-"));
+    const outDir = path.join(workDir, "output");
+    fs.mkdirSync(outDir, { recursive: true });
+    const addr = sanitizeFilename(String(req.body?.address || "")) || "property";
+    const unt = sanitizeFilename(String(req.body?.unit || "")) || "unit";
+    const base = `${addr}_${unt}_TAL_Rent_Fixation_Summary`;
+    const fpath = path.join(outDir, base + ".docx");
+    fs.writeFileSync(fpath, await Packer.toBuffer(doc));
+    const format = String(req.body?.fmt || "pdf").toLowerCase() === "pdf" ? "pdf" : "docx";
+    usage.logUsage({ type: "fixation_download", user: verifySession(readCookie(req)) || "?", format });
+    await deliverSingle(res, [fpath], outDir, format, 1, []);
+    res.on("finish", () => cleanup(workDir));
+  } catch (err) {
+    console.error(err);
+    if (!res.headersSent) res.status(500).send("Error generating summary: " + err.message);
+  }
+});
+
+// TAL forms — static PDFs served from the tal-forms/ directory.
+const TAL_FORMS_DIR = path.join(__dirname, "tal-forms");
+const TAL_FORMS = [
+  { section: "en", filename: "Lease_Annex_EN.pdf", label: "Lease of a Dwelling — Annex (Mandatory Form)", desc: "Official TAL Lease Annex in English (C.c.Q.). Mandatory form for every Québec residential lease with all legal particulars, tables, and signatures." },
+  { section: "en", filename: "TAL_102_Repossession_EN.pdf", label: "Application for Repossession of a Dwelling (TAL-102-E)", desc: "TAL Form 102-E in English. Used by a landlord-owner to apply to repossess a dwelling — complete with notification, conciliation, and settlement sections." },
+  { section: "fr", filename: "Bail_Logement_FR.pdf", label: "Bail de logement — Annexe (Formulaire obligatoire)", desc: "Formulaire obligatoire du Tribunal administratif du logement en français (C.c.Q.). Annexe au bail résidentiel québécois avec toutes les mentions légales, tableaux et signatures." },
+  { section: "fr", filename: "RN_2026_Fixation_FR.pdf", label: "Renseignements nécessaires à la fixation du loyer 2026-2027 (TAL-004-E/F)", desc: "Formulaire TAL-004-E en français. État des revenus et dépenses de l'immeuble pour la fixation du loyer — section 12 pour les réparations majeures, frais d'énergie, assurances, et plus. Année de référence 2025." },
+];
+
+function formsPage(user, title, eyebrow, forms, lang) {
+  const cards = forms.map(f => `<div class="card" style="margin-bottom:0.9rem;"><h2>${f.label}</h2><p>${f.desc}</p><a class="downlink" href="/tal-forms/${encodeURIComponent(f.filename)}" download>Download PDF &rarr;</a></div>`).join("");
+  return layout(user, title, "/forms/" + lang, `<h2>${title}</h2><div class="sub">${eyebrow}</div>${cards}`);
+}
+
+app.get("/useful", requireAuth, (req, res) => res.redirect("/useful/apq"));
+
+app.get("/useful/apq", requireAuth, (req, res) => res.redirect("/useful/apq/fr"));
+
+const APQ_EN_FILES = new Set([
+  "2018-10-building-regulations-apq.pdf",
+  "animals-v06-24.pdf", "announcement-v06-24.pdf",
+  "electricity-v06-24.pdf", "exterminator-v06-24.pdf",
+  "frequent-late-payment-of-rent-v06-24.pdf",
+  "lease-termination-agreement-v06-24.pdf",
+  "mandate-for-a-hearing-v06-24.pdf",
+  "non-collaboration-pour-la-location-du-logement-v06-24.pdf",
+  "non-cooperation-for-the-rental-of-the-dwelling-v06-24.pdf",
+  "non-payment-of-rent-notice-v06-24.pdf",
+  "notice-of-lease-assignment-v06-24.pdf",
+  "notice-of-major-repair-andor-improvement-v06-24.pdf",
+  "notice-of-production-of-an-expert-report-v06-24.pdf",
+  "notice-of-subletting-of-dwelling-v06-24.pdf",
+  "nsf-cheque-notice-v06-24.pdf",
+  "odors-of-cannabis-v06-24.pdf",
+  "peaceful-enjoyment-v06-24.pdf",
+  "presence-of-a-bbq-v06-24.pdf",
+  "rent-due-reminder.pdf",
+  "response-to-a-notice-of-lease-assignment-acceptation-v06-24.pdf",
+  "response-to-a-notice-of-subletting-of-dwelling-refusal-v06-24.pdf",
+  "sanitation-v06-24.pdf",
+  "suretyship-of-a-lease-cautionnement-du-bail.pdf",
+  "use-of-common-areasbicycles-v06-24.pdf",
+  "visit-of-the-apartment-v06-24.pdf",
+  "washer-andor-dryer-v06-24.pdf",
+  "apq_eng_offre-de-location2022-dynamique.pdf",
+  "le-guide-du-propriétaire-locatif-ang-2022.pdf",
+  "letter-caution-bbq.pdf",
+]);
+
+function serveAPQ(lang, req, res) {
+  const apqDir = path.join(__dirname, "useful", "apq");
+  let files = [];
+  try {
+    files = fs.readdirSync(apqDir)
+      .filter(f => f.endsWith(".pdf") && (lang === "en" ? APQ_EN_FILES.has(f) : !APQ_EN_FILES.has(f)))
+      .sort()
+      .map(f => {
+        const label = f.replace(/\.pdf$/i, "").replace(/[-_]/g, " ").replace(/\s+/g, " ").trim()
+          .split(" ").map(s => s.slice(0, 1).toUpperCase() + s.slice(1)).join(" ").replace(/\bApq\b/g, "APQ");
+        return `<div class="card" style="margin-bottom:0.9rem;"><h2>${label}</h2><a class="downlink" href="/useful/apq/${encodeURIComponent(f)}" download>Download PDF &rarr;</a></div>`;
+      }).join("");
+  } catch (_) {}
+
+  const user = verifySession(readCookie(req));
+  const otherLang = lang === "en" ? "fr" : "en";
+  const otherLabel = { en: "Fran&ccedil;ais", fr: "English" }[lang];
+  const title = lang === "en" ? "APQ Forms (English)" : "Formulaires APQ (Fran&ccedil;ais)";
+  const header = `<h2>${title}</h2><div class="sub"><a href="/useful/apq/${otherLang}" style="color:var(--gold);font-weight:600;text-decoration:none">View in ${otherLabel} &rarr;</a></div>${files || "<p style='color:var(--muted)'>No forms found.</p>"}`;
+  res.type("html").send(layout(user, title, "/useful/apq/" + lang, header));
+}
+
+app.get("/useful/apq/en", requireAuth, (req, res) => serveAPQ("en", req, res));
+app.get("/useful/apq/fr", requireAuth, (req, res) => serveAPQ("fr", req, res));
+
+// ── TAL notice forms (English) hosted externally on tal.gouv.qc.ca ──
+const TAL_NOTICES_EN = [
+  { cat: "General Notice", items: [
+    { label: "Discontinuance or agreement", url: "https://www.tal.gouv.qc.ca/sites/default/files/notices/TAL_013A_E.pdf" },
+    { label: "Notice of change of address", url: "https://www.tal.gouv.qc.ca/sites/default/files/notices/TAL_047A_E.pdf" },
+    { label: "Translation of a decision", url: "https://www.tal.gouv.qc.ca/sites/default/files/notices/TAL_129A_E.pdf" },
+    { label: "Unavailability", url: "https://www.tal.gouv.qc.ca/sites/default/files/notices/TAL_126A_E.pdf" },
+  ]},
+  { cat: "Notices for Lessors — Dwelling", items: [
+    { label: "Notice of intent to convert a rental property to divided co-ownership", url: "https://www.tal.gouv.qc.ca/sites/default/files/notices/AV_041.pdf" },
+    { label: "Notice of major improvements or repairs", url: "https://www.tal.gouv.qc.ca/sites/default/files/notices/TAL_808A_E.pdf" },
+    { label: "Offer to sell", url: "https://www.tal.gouv.qc.ca/sites/default/files/notices/AV_051.pdf" },
+  ]},
+  { cat: "Notices for Lessors — Notices to Lessee(s)", items: [
+    { label: "Notice of eviction for subdivision, enlargement or change of destination", url: "https://www.tal.gouv.qc.ca/sites/default/files/notices/TAL_815A_E.pdf" },
+    { label: "Notice of rent increase and modification of another condition of the lease", url: "https://www.tal.gouv.qc.ca/sites/default/files/notices/TAL_806A_E.pdf" },
+    { label: "Notice of rent increase and modification – Lease including services of personal nature", url: "https://www.tal.gouv.qc.ca/sites/default/files/notices/TAL_819A_E.pdf" },
+    { label: "Notice of repossession", url: "https://www.tal.gouv.qc.ca/sites/default/files/notices/TAL_809A_E.pdf" },
+    { label: "Notice to a new lessee (last rent paid)", url: "https://www.tal.gouv.qc.ca/sites/default/files/notices/TAL_823A_E.pdf" },
+    { label: "Notice to a new lessee (maximum rent)", url: "https://www.tal.gouv.qc.ca/sites/default/files/notices/TAL_827A_E.pdf" },
+    { label: "Notice to new lessee (change of destination – dwelling for seniors)", url: "https://www.tal.gouv.qc.ca/sites/default/files/notices/TAL_824A_E.pdf" },
+    { label: "Response to a notice of assignment of lease (as of February 21, 2024)", url: "https://www.tal.gouv.qc.ca/sites/default/files/notices/TAL_828A_E.pdf" },
+    { label: "Written notice of modifications to a lease upon renewal", url: "https://www.tal.gouv.qc.ca/sites/default/files/notices/TAL_816A_E.pdf" },
+  ]},
+  { cat: "Notices for Lessees — Termination of a Lease", items: [
+    { label: "Termination because of spousal violence, sexual violence or violence towards a child", url: "https://www.tal.gouv.qc.ca/sites/default/files/notices/TAL_818A_E.pdf" },
+    { label: "Termination due to a disability", url: "https://www.tal.gouv.qc.ca/sites/default/files/notices/TAL_821A_E.pdf" },
+    { label: "Termination due to admission to a residential and long-term care centre", url: "https://www.tal.gouv.qc.ca/sites/default/files/notices/TAL_813A_E.pdf" },
+    { label: "Termination due to allocation of a dwelling in low-rental housing", url: "https://www.tal.gouv.qc.ca/sites/default/files/notices/TAL_812A_E.pdf" },
+  ]},
+  { cat: "Notices for Lessees — Modification of Lease, Rent, Sublet", items: [
+    { label: "Assignment of lease agreement", url: "https://www.tal.gouv.qc.ca/sites/default/files/notices/TAL_817A_E.pdf" },
+    { label: "Lessee's response to a notice of rent increase and modification of the lease", url: "https://www.tal.gouv.qc.ca/sites/default/files/notices/TAL_810A_E.pdf" },
+    { label: "Notice of lease assignment", url: "https://www.tal.gouv.qc.ca/sites/default/files/notices/TAL_802A_E.pdf" },
+    { label: "Notice of non-renewal of the lease by the lessee", url: "https://www.tal.gouv.qc.ca/sites/default/files/notices/TAL_807A_E.pdf" },
+    { label: "Notice of rent deposit", url: "https://www.tal.gouv.qc.ca/sites/default/files/notices/TAL_805A_E.pdf" },
+    { label: "Notice of subletting of dwelling", url: "https://www.tal.gouv.qc.ca/sites/default/files/notices/TAL_814A_E.pdf" },
+  ]},
+  { cat: "Notices for Lessees — Other Notices", items: [
+    { label: "Notice of abandonment of a dwelling", url: "https://www.tal.gouv.qc.ca/sites/default/files/notices/TAL_801A_E.pdf" },
+    { label: "Notice of cessation of cohabitation", url: "https://www.tal.gouv.qc.ca/sites/default/files/notices/TAL_803A_E.pdf" },
+    { label: "Notice of lessee's death", url: "https://www.tal.gouv.qc.ca/sites/default/files/notices/TAL_804A_E.pdf" },
+    { label: "Rent deposit (TAL-003A-E)", url: "https://www.tal.gouv.qc.ca/sites/default/files/TAL_003A_E.pdf" },
+    { label: "Response to a notice of eviction", url: "https://www.tal.gouv.qc.ca/sites/default/files/notices/TAL_826A_E.pdf" },
+    { label: "Response to a notice of repossession", url: "https://www.tal.gouv.qc.ca/sites/default/files/notices/TAL_811A_E.pdf" },
+  ]},
+];
+
+app.get("/forms/en", requireAuth, (req, res) => {
+  // Self-hosted English forms
+  const hostedCards = TAL_FORMS.filter(f => f.section === "en").map(f =>
+    `<div class="card" style="margin-bottom:0.9rem;"><h2>${f.label}</h2><p>${f.desc}</p><a class="downlink" href="/tal-forms/${encodeURIComponent(f.filename)}" download>Download PDF &rarr;</a></div>`
+  ).join("");
+
+  // External TAL notice sections
+  const noticeSections = TAL_NOTICES_EN.map(sec =>
+    `<h2 class="sec-title">${sec.cat}</h2>
+     ${sec.items.map(item =>
+       `<div class="link-card"><a href="${item.url}" target="_blank" rel="noopener">${item.label}</a></div>`
+     ).join("")}`
+  ).join("");
+
+  var body = "";
+  body += '<style>\n';
+  body += '  .card p{margin:0 0 0.7rem;font-size:0.85rem;color:var(--muted);line-height:1.5}\n';
+  body += '  .downlink{display:inline-block;background:var(--gold);color:#fff;font-weight:600;font-size:0.85rem;padding:0.45rem 1rem;border-radius:8px;text-decoration:none;cursor:pointer}\n';
+  body += '  .downlink:hover{background:#a8322f}\n';
+  body += '  h2.sec-title{font-size:0.82rem;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:var(--muted);margin:1.4rem 0 0.6rem;border-bottom:1px solid var(--line);padding-bottom:0.3rem}\n';
+  body += '  .link-card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:0.75rem 0.9rem;margin-bottom:0.4rem}\n';
+  body += '  .link-card a{color:var(--ink);text-decoration:none;font-size:0.88rem;font-weight:500;display:block}\n';
+  body += '  .link-card a:hover{color:var(--gold)}\n';
+  body += '</style>\n';
+  body += '<h2>English Forms</h2>\n<div class="sub">TAL forms &mdash; download, fill, and print as needed.</div>\n';
+  body += hostedCards + '\n';
+  body += noticeSections;
+  body += '\n<p class="smallnote">Source&nbsp;: <a href="https://www.tal.gouv.qc.ca/en/models-of-notices/find-a-notice-model" target="_blank" rel="noopener" style="color:var(--gold);">tal.gouv.qc.ca</a> &mdash; official notices may be updated by the Tribunal.</p>';
+  res.type("html").send(layout(req.user || "nicola", "English Forms", "/forms/en", body));
+});
+
+// ── TAL notice forms hosted externally on tal.gouv.qc.ca (linked, not self-hosted) ──
+const TAL_NOTICES = [
+  { cat: "Avis généraux", items: [
+    { label: "Avis de changement d'adresse", url: "https://www.tal.gouv.qc.ca/sites/default/files/notices/TAL_047_E.pdf" },
+    { label: "Bon de commande – Transcription d'une audience", url: "https://www.tal.gouv.qc.ca/sites/default/files/TAL_050_I.pdf" },
+    { label: "Désistement ou entente", url: "https://www.tal.gouv.qc.ca/sites/default/files/notices/TAL_013_E.pdf" },
+    { label: "Non-disponibilités", url: "https://www.tal.gouv.qc.ca/sites/default/files/notices/TAL_126_E.pdf" },
+    { label: "Traduction d'une décision", url: "https://www.tal.gouv.qc.ca/sites/default/files/notices/TAL_129_E.pdf" },
+  ]},
+  { cat: "Avis d'un locateur au locataire — Logement", items: [
+    { label: "Avis d'intention de convertir un immeuble locatif en copropriété divise", url: "https://www.tal.gouv.qc.ca/sites/default/files/notices/AV_040.pdf" },
+    { label: "Avis de réparation ou d'amélioration majeure", url: "https://www.tal.gouv.qc.ca/sites/default/files/notices/TAL_808_E.pdf" },
+    { label: "Offre de vente", url: "https://www.tal.gouv.qc.ca/sites/default/files/notices/AV_050.pdf" },
+  ]},
+  { cat: "Avis d'un locateur au locataire — Avis au(x) locataire(s)", items: [
+    { label: "Avis au nouveau locataire (changement d'affectation d'un logement pour aînés)", url: "https://www.tal.gouv.qc.ca/sites/default/files/notices/TAL_824_E.pdf" },
+    { label: "Avis au nouveau locataire (dernier loyer payé)", url: "https://www.tal.gouv.qc.ca/sites/default/files/notices/TAL_823_E.pdf" },
+    { label: "Avis au nouveau locataire (loyer maximal)", url: "https://www.tal.gouv.qc.ca/sites/default/files/notices/TAL_827_E.pdf" },
+    { label: "Avis d'augmentation de loyer et de modification d'une autre condition du bail", url: "https://www.tal.gouv.qc.ca/sites/default/files/notices/TAL_806_E.pdf" },
+    { label: "Avis d'augmentation de loyer – Bail avec services personnels", url: "https://www.tal.gouv.qc.ca/sites/default/files/notices/TAL_819_E.pdf" },
+    { label: "Avis d'éviction pour subdivision, agrandissement ou changement d'affectation", url: "https://www.tal.gouv.qc.ca/sites/default/files/notices/TAL_815_E.pdf" },
+    { label: "Avis de reprise de logement", url: "https://www.tal.gouv.qc.ca/sites/default/files/notices/TAL_809_E.pdf" },
+    { label: "Écrit constatant les modifications au bail pour sa reconduction", url: "https://www.tal.gouv.qc.ca/sites/default/files/notices/TAL_816_E.pdf" },
+    { label: "Réponse à un avis de cession de bail (à compter du 21 février 2024)", url: "https://www.tal.gouv.qc.ca/sites/default/files/notices/TAL_828_E.pdf" },
+  ]},
+  { cat: "Avis d'un locataire au locateur — Résiliation du bail", items: [
+    { label: "Résiliation en raison d'un handicap", url: "https://www.tal.gouv.qc.ca/sites/default/files/notices/TAL_821_E.pdf" },
+    { label: "Résiliation en raison de violence conjugale, sexuelle ou envers un enfant", url: "https://www.tal.gouv.qc.ca/sites/default/files/notices/TAL_818_E.pdf" },
+    { label: "Résiliation suite à l'admission en CHSLD ou résidence privée pour aînés", url: "https://www.tal.gouv.qc.ca/sites/default/files/notices/TAL_813_E.pdf" },
+    { label: "Résiliation suite à l'attribution d'un logement à loyer modique", url: "https://www.tal.gouv.qc.ca/sites/default/files/notices/TAL_812_E.pdf" },
+  ]},
+  { cat: "Avis d'un locataire au locateur — Modification du bail, loyer, sous-location", items: [
+    { label: "Avis de cession de bail", url: "https://www.tal.gouv.qc.ca/sites/default/files/notices/TAL_802_E.pdf" },
+    { label: "Avis de dépôt de loyer", url: "https://www.tal.gouv.qc.ca/sites/default/files/notices/TAL_805_E.pdf" },
+    { label: "Avis de non-reconduction du bail par le locataire", url: "https://www.tal.gouv.qc.ca/sites/default/files/notices/TAL_807_E.pdf" },
+    { label: "Avis de sous-location du logement", url: "https://www.tal.gouv.qc.ca/sites/default/files/notices/TAL_814_E.pdf" },
+    { label: "Contrat de cession de bail", url: "https://www.tal.gouv.qc.ca/sites/default/files/notices/TAL_817_E.pdf" },
+    { label: "Réponse du locataire à l'avis d'augmentation et de modification du bail", url: "https://www.tal.gouv.qc.ca/sites/default/files/notices/TAL_810_E.pdf" },
+  ]},
+  { cat: "Avis d'un locataire au locateur — Autres avis", items: [
+    { label: "Avis d'abandon du logement", url: "https://www.tal.gouv.qc.ca/sites/default/files/notices/TAL_801_E.pdf" },
+    { label: "Avis en cas de cessation de cohabitation", url: "https://www.tal.gouv.qc.ca/sites/default/files/notices/TAL_803_E.pdf" },
+    { label: "Avis en cas de décès du locataire", url: "https://www.tal.gouv.qc.ca/sites/default/files/notices/TAL_804_E.pdf" },
+    { label: "Dépôt de loyer (TAL-003-E)", url: "https://www.tal.gouv.qc.ca/sites/default/files/TAL_003_E.pdf" },
+    { label: "Réponse à un avis d'éviction", url: "https://www.tal.gouv.qc.ca/sites/default/files/notices/TAL_826_E.pdf" },
+    { label: "Réponse à un avis de reprise de logement", url: "https://www.tal.gouv.qc.ca/sites/default/files/notices/TAL_811_E.pdf" },
+  ]},
+];
+
+app.get("/forms/fr", requireAuth, (req, res) => {
+  // Self-hosted French forms
+  const hostedCards = TAL_FORMS.filter(f => f.section === "fr").map(f =>
+    `<div class="card" style="margin-bottom:0.9rem;"><h2>${f.label}</h2><p>${f.desc}</p><a class="downlink" href="/tal-forms/${encodeURIComponent(f.filename)}" download>Download PDF &rarr;</a></div>`
+  ).join("");
+
+  // External TAL notice sections (French)
+  const noticeSections = TAL_NOTICES.map(sec =>
+    `<h2 class="sec-title">${sec.cat}</h2>
+     ${sec.items.map(item =>
+       `<div class="link-card"><a href="${item.url}" target="_blank" rel="noopener">${item.label}</a></div>`
+     ).join("")}`
+  ).join("");
+
+  var body = "";
+  body += '<style>\n';
+  body += '  .card p{margin:0 0 0.7rem;font-size:0.85rem;color:var(--muted);line-height:1.5}\n';
+  body += '  .downlink{display:inline-block;background:var(--gold);color:#fff;font-weight:600;font-size:0.85rem;padding:0.45rem 1rem;border-radius:8px;text-decoration:none;cursor:pointer}\n';
+  body += '  .downlink:hover{background:#a8322f}\n';
+  body += '  h2.sec-title{font-size:0.82rem;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:var(--muted);margin:1.4rem 0 0.6rem;border-bottom:1px solid var(--line);padding-bottom:0.3rem}\n';
+  body += '  .link-card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:0.75rem 0.9rem;margin-bottom:0.4rem}\n';
+  body += '  .link-card a{color:var(--ink);text-decoration:none;font-size:0.88rem;font-weight:500;display:block}\n';
+  body += '  .link-card a:hover{color:var(--gold)}\n';
+  body += '</style>\n';
+  body += '<h2>Formulaires fran&ccedil;ais</h2>\n<div class="sub">Formulaires du TAL &mdash; t&eacute;l&eacute;chargez, remplissez et imprimez.</div>\n';
+  body += hostedCards + '\n';
+  body += noticeSections;
+  body += '\n<p class="smallnote">Source&nbsp;: <a href="https://www.tal.gouv.qc.ca/fr/modeles-d-avis/trouver-un-modele-d-avis" target="_blank" rel="noopener" style="color:var(--gold);">tal.gouv.qc.ca</a> &mdash; les avis officiels peuvent &#234;tre mis &#224; jour par le Tribunal.</p>';
+  res.type("html").send(layout(req.user || "nicola", "French Forms", "/forms/fr", body));
+});
+
+app.get("/tal-forms/:file", requireAuth, (req, res) => {
+  const fname = req.params.file;
+  // Basic security — only allow filenames that actually exist in our known list
+  const match = TAL_FORMS.find(f => f.filename === fname);
+  if (!match) return res.status(404).send("Form not found.");
+  const fpath = path.join(TAL_FORMS_DIR, fname);
+  if (!fs.existsSync(fpath)) return res.status(404).send("File not found on disk.");
+  res.download(fpath, fname);
+});
+
+// Serve the bundled sample data sheet so users can grab a template from the page.
+app.get("/sample", (req, res) => {
+  res.download(path.join(__dirname, "sample_data_template-2.xlsx"), "sample_data_template-2.xlsx");
+});
+
+// Spyder Holdings favicons (small, explicit routes — no static middleware on purpose).
+// Filenames are unique-ish so a Cloudflare-cached 404 can never shadow them.
+app.get("/favicon-spyder-16.png", (req, res) => res.sendFile(path.join(__dirname, "favicon-16.png")));
+app.get("/favicon-spyder-32.png", (req, res) => res.sendFile(path.join(__dirname, "favicon-32.png")));
+// Serve static files from useful/ after custom routes have priority
+app.use("/useful", express.static(path.join(__dirname, "useful")));
+
+app.listen(PORT, () => {
+  console.log(`${TEMPLATE_NAME} server listening on port ${PORT}`);
+});
