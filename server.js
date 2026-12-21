@@ -21,103 +21,86 @@ const execFileP = promisify(execFile);
 const PORT = process.env.PORT || 3000;
 const upload = multer({ dest: os.tmpdir(), limits: { fileSize: 25 * 1024 * 1024 } });
 
+// ── Icons (inline SVG line icons, stroke = currentColor) ──
+const ICON_PATHS = {
+  home: '<rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/>',
+  history: '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/>',
+  file: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M9 13h6M9 17h4"/>',
+  files: '<path d="M15 3H9a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V7z"/><path d="M15 3v4h4"/><path d="M4 8v11a2 2 0 0 0 2 2h8"/>',
+  calc: '<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M8 7h8"/><path d="M8 11h.01M12 11h.01M16 11h.01M8 15h.01M12 15h.01M16 15h.01M8 18h.01M12 18h4"/>',
+  scale: '<path d="M12 3v18M7 21h10M5 7h14"/><path d="M5 7l-3 7a3 3 0 0 0 6 0z"/><path d="M19 7l-3 7a3 3 0 0 0 6 0z"/>',
+  shield: '<path d="M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6z"/><path d="M9 12l2 2 4-4"/>',
+  book: '<path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"/><path d="M4 19V5"/><path d="M8 7h7"/>',
+  folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+  chart: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
+  download: '<path d="M12 4v11"/><path d="M7 10l5 5 5-5"/><path d="M5 20h14"/>',
+  out: '<path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3"/><path d="M10 17l-5-5 5-5"/><path d="M5 12h11"/>',
+  search: '<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>',
+  ext: '<path d="M14 4h6v6"/><path d="M20 4l-9 9"/><path d="M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/>',
+};
+const icon = name => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${ICON_PATHS[name] || ""}</svg>`;
+
+// Page headers for tool pages whose bodies start straight with a form.
+const PAGE_HEADS = {
+  "/single": ["Renewal notices", "Prepare one renewal notice at a time and download it as Word or PDF."],
+  "/batch": ["Renewal notices", "Upload an Excel data sheet and generate a notice for every tenant in it."],
+  "/fixation": ["Tools", "Work out the TAL-004 per-unit adjustment from IPC, taxes, insurance and major repairs."],
+  "/procuration": ["Tools", "Mandate authorizing a representative to act for the company before the TAL."],
+  "/cautionnement": ["Tools", "Lease guarantee (cautionnement de bail) for a guarantor."],
+};
+
 // ── Dashboard layout helper ──
 function layout(user, pageTitle, activeNav, bodyContent) {
   const initials = (user || "NA").slice(0, 2).toUpperCase();
   const isAdm = user === AUTH_USER;
-  const nav = (grp, items) => items.map(([label, url, icon]) =>
-    `<a href="${url}"${url === activeNav ? ' class="act"' : ""}><span class="ic">${icon}</span><span>${label}</span></a>`
+  const nav = items => items.map(([label, url, ic, lang]) =>
+    `<a href="${url}"${url === activeNav ? ' class="act" aria-current="page"' : ""} title="${label}">${icon(ic)}<span>${label}</span>${lang ? `<em class="lang">${lang}</em>` : ""}</a>`
   ).join("");
   const grp = label => `<div class="grp">${label}</div>`;
-  
+  const head = PAGE_HEADS[activeNav]
+    ? `<div class="page-head"><span class="eyebrow">${PAGE_HEADS[activeNav][0]}</span><h1>${pageTitle}</h1><p>${PAGE_HEADS[activeNav][1]}</p></div>`
+    : "";
+  const crumbs = activeNav === "/"
+    ? `<b>Dashboard</b>`
+    : `<a href="/">SpyderDocs</a><span class="sep">/</span><b>${pageTitle}</b>`;
+
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${pageTitle} &middot; SpyderDocs</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Playfair+Display:wght@600;700&display=swap" rel="stylesheet">
 <link rel="icon" type="image/png" sizes="32x32" href="/favicon-spyder-32.png">
 <link rel="icon" type="image/png" sizes="16x16" href="/favicon-spyder-16.png">
-<link rel="stylesheet" href="/static/style.css?v=5">
-
+<link rel="stylesheet" href="/static/style.css?v=6">
 <style>
-.db-side{position:fixed;left:0;top:0;width:240px;height:100vh;background:#16130f;color:#fff;display:flex;flex-direction:column;z-index:20;overflow-y:auto}
-.db-logo{padding:1.5rem 1.25rem 0.5rem;font-family:var(--serif);font-size:1.35rem;font-weight:700;letter-spacing:-0.01em}
-.db-logo em{font-style:normal;color:#c3221f}
-.db-nav{flex:1;padding:0.25rem 0.75rem}
-.db-nav .grp{font-size:0.68rem;font-weight:700;text-transform:uppercase;letter-spacing:0.1em;color:rgba(255,255,255,0.35);padding:1rem 0.75rem 0.4rem}
-.db-nav a{display:flex;align-items:center;gap:0.6rem;padding:0.5rem 0.75rem;border-radius:8px;color:rgba(255,255,255,0.8);text-decoration:none;font-size:0.88rem;font-weight:500;transition:background 0.12s,color 0.12s}
-.db-nav a:hover{background:rgba(255,255,255,0.08);color:#fff}
-.db-nav a.act{background:#c3221f;color:#fff;font-weight:600}
-.db-nav a .ic{font-size:1.1rem;width:1.3rem;text-align:center;flex-shrink:0}
-.db-foot{padding:0.75rem;border-top:1px solid rgba(255,255,255,0.08)}
-.db-foot a{display:flex;align-items:center;gap:0.5rem;padding:0.4rem 0.75rem;border-radius:8px;color:rgba(255,255,255,0.5);text-decoration:none;font-size:0.78rem;transition:color 0.12s}
-.db-foot a:hover{color:#fff}
-.db-main{margin-left:240px;display:flex;flex-direction:column;min-height:100vh}
-.db-top{background:#16130f;color:#fff;display:flex;align-items:center;justify-content:space-between;padding:0.6rem 1.5rem;gap:1rem;flex-shrink:0}
-.db-top .left{display:flex;align-items:center;gap:1rem;font-size:0.82rem}
-.db-top .left a{color:rgba(255,255,255,0.7);text-decoration:none}
-.db-top .left a:hover{color:#fff}
-.db-top .right{display:flex;align-items:center;gap:1rem;font-size:0.82rem}
-.db-top .right .avatar{display:inline-flex;align-items:center;justify-content:center;width:2rem;height:2rem;border-radius:999px;background:#c3221f;color:#fff;font-weight:700;font-size:0.78rem}
-.db-body{flex:1;padding:1.5rem}
-.db-body .card{max-width:760px;margin-left:auto;margin-right:auto}
-.db-body h2{margin:0 0 0.15rem;font-size:1.5rem;font-weight:700}
-.db-body .sub{color:var(--muted);font-size:0.88rem;margin-bottom:1.5rem}
-.dbc{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:1rem}
-.dbc .c{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:1.4rem 1.5rem;transition:box-shadow 0.12s}
-.dbc .c:hover{box-shadow:0 8px 24px rgba(22,19,15,0.12)}
-.dbc .c .ic{font-size:1.8rem;margin-bottom:0.5rem}
-.dbc .c h3{margin:0 0 0.3rem;font-size:1rem;font-weight:600}
-.dbc .c p{margin:0;font-size:0.82rem;color:var(--muted);line-height:1.45}
-.dbc .c a{text-decoration:none;color:inherit;display:block}
-@media(max-width:900px){.db-side{width:56px}.db-side .db-logo{font-size:0;padding:1rem}.db-side .grp,.db-nav a span{display:none}.db-side .db-nav a{padding:0.65rem;justify-content:center}.db-main{margin-left:56px}.db-top{padding:0.5rem 0.75rem}.db-body{padding:1rem}.dbc{grid-template-columns:1fr}}
-
-/* Form extras */
-label.drop{display:flex;align-items:center;gap:0.75rem;padding:0.6rem 0.75rem;border:2px dashed var(--line);border-radius:10px;cursor:pointer;font-size:0.88rem;transition:border-color 0.12s}
-label.drop:hover{border-color:var(--gold)}
-label.drop .chip{background:var(--navy);color:#fff;padding:0.3rem 0.75rem;border-radius:6px;font-weight:600;font-size:0.8rem}
-label.drop .fname{color:var(--muted);font-size:0.85rem}
-label.drop .fname.empty{font-style:italic}
-label.drop input{display:none}
-label.chk{display:inline-flex;align-items:center;gap:0.5rem;font-weight:500;font-size:0.88rem;cursor:pointer}
-label.chk input[type=checkbox]{width:1.1rem;height:1.1rem;accent-color:#c3221f}
-.senderhead{margin-bottom:1rem}
-.senderhead h2{margin:0 0 0.2rem;font-size:1rem;font-weight:700}
-.senderhead p{margin:0;font-size:0.82rem;color:var(--muted)}
-.repair-head{display:grid;grid-template-columns:1fr 100px 100px 80px 30px;gap:0.5rem;margin:0.5rem 0;font-size:0.8rem;font-weight:600;color:var(--muted);text-transform:uppercase}
+.repair-head{display:grid;grid-template-columns:1fr 100px 100px 80px 30px;gap:0.5rem;margin:0.5rem 0;font-size:0.72rem;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:0.05em}
 .repair-row{display:grid;grid-template-columns:1fr 100px 100px 80px 30px;gap:0.5rem;align-items:center;margin-bottom:0.5rem}
 .repair-row .field{margin:0}
-input:disabled,select:disabled{opacity:0.3;cursor:not-allowed}
-</style></head><body><div class="db-side">
-  <div class="db-logo">Spyder<em>Docs</em></div>
+</style></head><body><nav class="db-side" aria-label="Main">
+  <a class="db-logo" href="/"><span class="mk">S</span><span class="wm">Spyder<em>Docs</em><span class="sub2">Gestion Spyder</span></span></a>
   <div class="db-nav">
-    ${grp("Management")}
-    ${nav("management", [["Dashboard", "/", "&#9679;"], ["History", "/history", "&#8986;"]])}
-    ${grp("Renewal Notices")}
-    ${nav("tools", [["Single Notice", "/single", "&#128221;"], ["Batch of Notices", "/batch", "&#128190;"]])}
+    ${grp("Overview")}
+    ${nav([["Dashboard", "/", "home"], ["History", "/history", "history"]])}
+    ${grp("Renewal notices")}
+    ${nav([["Single notice", "/single", "file"], ["Batch of notices", "/batch", "files"]])}
     ${grp("Tools")}
-    ${nav("tools2", [["Rent Fixation", "/fixation", "&#9879;"], ["Procuration", "/procuration", "&#9878;"], ["Cautionnement", "/cautionnement", "&#9878;"]])}
-    ${grp("Forms")}
-    ${nav("forms", [["TAL (English)", "/forms/en", "&#128196;"], ["TAL (Fran\u00e7ais)", "/forms/fr", "&#128196;"], ["APQ (English)", "/useful/apq/en", "&#128196;"], ["APQ (Fran\u00e7ais)", "/useful/apq/fr", "&#128196;"]])}
+    ${nav([["Rent fixation", "/fixation", "calc"], ["Procuration", "/procuration", "scale"], ["Cautionnement", "/cautionnement", "shield"]])}
+    ${grp("Forms library")}
+    ${nav([["TAL forms", "/forms/en", "book", "EN"], ["Formulaires TAL", "/forms/fr", "book", "FR"], ["APQ forms", "/useful/apq/en", "folder", "EN"], ["Formulaires APQ", "/useful/apq/fr", "folder", "FR"]])}
   </div>
-  <div class="db-foot">
-    ${isAdm ? `<a href="/stats">&#9881; Usage Stats</a>` : ""}
-  </div>
-</div>
+  ${isAdm ? `<div class="db-foot"><a href="/stats" title="Usage stats">${icon("chart")}<span>Usage stats</span></a></div>` : ""}
+</nav>
 <div class="db-main">
-  <div class="db-top">
-    <div class="left">
-      <a href="/">SpyderDocs</a>
-      ${isAdm ? `<a href="/stats">Stats</a>` : ""}
-    </div>
+  <header class="db-top">
+    <div class="crumbs">${crumbs}</div>
     <div class="right">
-      <span class="avatar">${initials}</span>
-      <span>${user}</span>
-      <form method="post" action="/logout" style="margin:0"><button type="submit" style="background:none;border:none;color:rgba(255,255,255,0.7);cursor:pointer;font:inherit;font-size:0.82rem;padding:0">Sign out</button></form>
+      <span class="who"><span class="avatar">${initials}</span><span>${user}</span></span>
+      <form method="post" action="/logout" style="margin:0"><button type="submit" class="signout">${icon("out")}<span>Sign out</span></button></form>
     </div>
-  </div>
-  <div class="db-body">
+  </header>
+  <main class="db-body">
+    ${head}
     ${bodyContent}
-  </div>
+  </main>
 </div></body></html>`;
 }
 
@@ -214,32 +197,34 @@ function loginPage(hasError) {
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&family=Playfair+Display:wght@600;700&display=swap" rel="stylesheet">
 <link rel="icon" type="image/png" sizes="32x32" href="/favicon-spyder-32.png">
 <link rel="icon" type="image/png" sizes="16x16" href="/favicon-spyder-16.png">
-<link rel="stylesheet" href="/static/style.css?v=5">
+<link rel="stylesheet" href="/static/style.css?v=6">
 <style>
-  body { min-height: 100vh; background: linear-gradient(160deg, #f3efe6 0%, var(--bg) 40%, #efe9dd 100%); display: flex; align-items: center; justify-content: center; padding: 1rem; }
-  .card { max-width: 25%; width: 100%; box-shadow: 0 18px 50px rgba(22,19,15,0.10); padding: 2.5rem 3.5rem 2rem; }
-  .brand { text-align: center; margin-bottom: 1.6rem; }
-  .brand .mark { font-family: var(--serif); font-weight: 700; font-size: 1.5rem; letter-spacing: -0.01em; }
-  .brand .mark em { font-style: normal; color: var(--gold); }
-  .brand .sub { font-size: 0.8rem; color: var(--muted); margin-top: 0.25rem; letter-spacing: 0.06em; text-transform: uppercase; }
-  .brand .tagline { font-size: 0.78rem; color: var(--muted); margin-top: 0.15rem; }
-  h1 { font-size: 1.15rem; font-weight: 700; margin: 0 0 1.2rem; text-align: center; }
-  label { display: block; font-size: 0.8rem; font-weight: 600; margin: 0 0 0.3rem; }
+  body { min-height: 100vh; background: radial-gradient(1200px 600px at 15% -10%, #efe7da 0%, transparent 60%), radial-gradient(900px 500px at 110% 110%, #f2dedb 0%, transparent 55%), var(--bg); display: flex; align-items: center; justify-content: center; padding: 1rem; }
+  .card { max-width: 400px; width: 100%; box-shadow: var(--shadow-lg); padding: 2.4rem 2.4rem 2rem; border-radius: 20px; }
+  .brand { text-align: center; margin-bottom: 1.8rem; }
+  .brand .logo { display: inline-flex; align-items: center; justify-content: center; width: 48px; height: 48px; border-radius: 13px; background: var(--ink); color: #fff; font-family: var(--serif); font-weight: 700; font-size: 1.5rem; margin-bottom: 0.9rem; box-shadow: 0 6px 16px rgba(27,24,20,.25); }
+  .brand .mark { font-family: var(--serif); font-weight: 700; font-size: 1.6rem; letter-spacing: -0.01em; line-height: 1.1; }
+  .brand .mark em { font-style: normal; color: var(--red); }
+  .brand .sub { font-size: 0.7rem; font-weight: 700; color: var(--muted); margin-top: 0.45rem; letter-spacing: 0.14em; text-transform: uppercase; }
+  .brand .tagline { font-size: 0.8rem; color: var(--muted); margin-top: 0.35rem; }
+  h1 { font-size: 1rem; font-weight: 600; margin: 0 0 1.1rem; text-align: center; color: var(--ink-2); }
+  label { display: block; font-size: 0.82rem; font-weight: 600; color: var(--ink-2); margin: 0 0 0.35rem; }
   .field { margin-bottom: 1rem; }
-  button { width: 100%; margin-top: 0.4rem; padding: 1rem; font-size: 1.05rem; font-weight: 600; font-family: inherit; color: #fff; background: var(--gold); border: 0; border-radius: 8px; cursor: pointer; }
-  button:hover { background: #a8322f; }
-  .error { background: #f3ded7; color: #a8322f; border-radius: 8px; padding: 0.6rem 0.8rem; font-size: 0.85rem; margin-bottom: 1rem; text-align: center; }
-  .foot { margin-top: 1.6rem; text-align: center; font-size: 0.75rem; color: var(--muted); }
+  button { width: 100%; margin-top: 0.5rem; padding: 0.8rem; font-size: 0.95rem; font-weight: 600; font-family: inherit; color: #fff; background: var(--red); border: 0; border-radius: 10px; cursor: pointer; box-shadow: 0 1px 2px rgba(168,28,26,.3); }
+  button:hover { background: var(--red-600); }
+  .error { background: var(--red-50); border: 1px solid var(--red-100); color: var(--red-600); border-radius: 10px; padding: 0.6rem 0.8rem; font-size: 0.85rem; margin-bottom: 1rem; text-align: center; }
+  .foot { margin-top: 1.6rem; padding-top: 1.1rem; border-top: 1px solid var(--line); text-align: center; font-size: 0.75rem; color: var(--muted); }
 </style>
 </head>
 <body>
   <div class="card">
     <div class="brand">
+      <div class="logo">S</div>
       <div class="mark">Gestion <em>Spyder</em></div>
       <div class="sub">Property Management</div>
-      <div class="tagline">Tools &middot; Notice Generation &middot; Document Templates &middot; Forms</div>
+      <div class="tagline">Notices &middot; Tools &middot; Templates &middot; Forms</div>
     </div>
-    <h1>SpyderDocs</h1>
+    <h1>Sign in to SpyderDocs</h1>
     ${hasError ? '<div class="error">Incorrect username or password. Please try again.</div>' : ""}
     <form method="post" action="/login" autocomplete="on">
       <div class="field">
@@ -476,14 +461,12 @@ app.get("/history", (req, res) => {
   }
 
   // Filter form + table HTML
-  const filterForm = '<form method="get" action="/history" class="filter-row" style="margin-bottom:1rem"><label class="lbl" for="type" style="display:inline;margin-right:0.5rem">Filter by type:</label><select id="type" name="type" onchange="this.form.submit()">' + opts + '</select> &nbsp;<a href="/history" style="color:var(--muted);font-size:0.8rem;text-decoration:none">clear</a></form>';
+  const filterForm = '<form method="get" action="/history" class="filter-row" style="margin-bottom:1rem"><label class="lbl" for="type" style="display:inline;margin:0">Filter by type</label><select id="type" name="type" onchange="this.form.submit()">' + opts + '</select> &nbsp;<a href="/history" style="color:var(--muted);font-size:0.8rem;text-decoration:none">clear</a></form>';
 
   const tableHeader = '<table class="evt-table"><thead><tr><th>Time (Montreal)</th><th>User</th><th>Type</th><th>Details</th><th></th></tr></thead><tbody>';
   const tableFooter = '</tbody></table>';
 
-  const body = '<div class="backlink" style="margin-top:1rem"><a href="/">&larr; Back to SpyderDocs</a></div>'
-    + '<h2>Generation History</h2>'
-    + '<div class="sub">All events &middot; most recent first</div>'
+  const body = '<div class="page-head wide"><span class="eyebrow">Overview</span><h1>Generation history</h1><p>All events, most recent first.</p></div>'
     + filterForm
     + tableHeader
     + rows
@@ -495,20 +478,29 @@ app.get("/history", (req, res) => {
 
 app.get("/", (req, res) => {
   const user = verifySession(readCookie(req));
-  const tools = [
-    { icon: "&#9879;", title: "Rent Fixation 2027", desc: "Calculate the TAL-004 per-unit adjustment &mdash; IPC, taxes, insurance, and major repairs.", url: "/fixation" },
-    { icon: "&#128221;", title: "Single Notice", desc: "One tenant at a time &mdash; fill the form and download the notice (Word or PDF).", url: "/single" },
-    { icon: "&#128190;", title: "Batch of Notices", desc: "Upload an Excel data sheet and generate many notices at once.", url: "/batch" },
-    { icon: "&#9878;", title: "Procuration", desc: "Mandate to represent the company before the TAL.", url: "/procuration" },
-    { icon: "&#9878;", title: "Cautionnement", desc: "Generate a lease guarantee (cautionnement de bail) for a guarantor.", url: "/cautionnement" },
-    { icon: "&#128196;", title: "TAL Forms (English)", desc: "Official TAL forms &mdash; Lease Annex, Repossession, and more.", url: "/forms/en" },
-    { icon: "&#128196;", title: "TAL Forms (Fran&ccedil;ais)", desc: "Formulaires officiels du TAL &mdash; Annexe au bail, fixation, et plus.", url: "/forms/fr" },
-    { icon: "&#128196;", title: "APQ Forms (English)", desc: "APQ forms &mdash; Non-payment Notice, Lease Assignment, Subletting.", url: "/useful/apq/en" },
-    { icon: "&#128196;", title: "APQ Forms (Fran&ccedil;ais)", desc: "Formulaires APQ &mdash; Avis de non-paiement, Cession de bail.", url: "/useful/apq/fr" },
-    { icon: "&#8986;", title: "Generation History", desc: "View and re-download past generations.", url: "/history" },
+  const sections = [
+    ["Renewal notices", [
+      { icon: "file", title: "Single notice", desc: "One tenant at a time &mdash; fill the form and download the notice as Word or PDF.", url: "/single", feature: true },
+      { icon: "files", title: "Batch of notices", desc: "Upload an Excel data sheet and generate every tenant&rsquo;s notice at once.", url: "/batch" },
+      { icon: "history", title: "Generation history", desc: "Look up and re-download past procurations and guarantees.", url: "/history" },
+    ]],
+    ["Tools", [
+      { icon: "calc", title: "Rent fixation 2027", desc: "Calculate the TAL-004 per-unit adjustment &mdash; IPC, taxes, insurance and major repairs.", url: "/fixation" },
+      { icon: "scale", title: "Procuration", desc: "Mandate to represent the company before the TAL.", url: "/procuration" },
+      { icon: "shield", title: "Cautionnement", desc: "Lease guarantee (cautionnement de bail) for a guarantor.", url: "/cautionnement" },
+    ]],
+    ["Forms library", [
+      { icon: "book", title: "TAL forms &middot; English", desc: "Official TAL forms &mdash; Lease Annex, Repossession and notice models.", url: "/forms/en" },
+      { icon: "book", title: "Formulaires TAL &middot; Fran&ccedil;ais", desc: "Formulaires officiels du TAL &mdash; Bail, fixation de loyer, mod&egrave;les d&rsquo;avis.", url: "/forms/fr" },
+      { icon: "folder", title: "APQ forms &middot; English", desc: "APQ notices &mdash; non-payment, lease assignment, subletting and more.", url: "/useful/apq/en" },
+      { icon: "folder", title: "Formulaires APQ &middot; Fran&ccedil;ais", desc: "Avis APQ &mdash; non-paiement, cession de bail, sous-location et plus.", url: "/useful/apq/fr" },
+    ]],
   ];
-  const cards = tools.map(t => `<div class="c"><a href="${t.url}"><div class="ic">${t.icon}</div><h3>${t.title}</h3><p>${t.desc}</p></a></div>`).join("");
-  const body = `<h2>SpyderDocs</h2><div class="sub">Document generation &amp; property management tools</div><div class="dbc">${cards}</div>`;
+  const hour = Number(new Date().toLocaleString("en-CA", { timeZone: "America/Montreal", hour: "numeric", hour12: false }));
+  const hello = hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
+  const card = t => `<div class="c${t.feature ? " feature" : ""}"><a href="${t.url}"><span class="ic">${icon(t.icon)}</span><h3>${t.title}</h3><p>${t.desc}</p><span class="go-arrow">Open &rarr;</span></a></div>`;
+  const body = `<div class="page-head wide"><span class="eyebrow">Gestion Spyder &middot; Property management</span><h1>${hello}, ${esc(user || "")}</h1><p>Notices, calculators and the forms library, all in one place.</p></div>`
+    + sections.map(([name, items]) => `<section class="dash-sec"><h3>${name}</h3><div class="dbc">${items.map(card).join("")}</div></section>`).join("");
   res.type("html").send(layout(user, "Dashboard", "/", body));
 });
 
@@ -736,7 +728,7 @@ app.get("/single", (req, res) => {
             <label class="chk" style="margin-top:0.3rem;"><input type="checkbox" id="langEn" name="language" value="EN"><span class="box"></span>English</label>
           </div>
           <div style="display:flex;align-items:flex-start;padding-top:0.3rem;">
-            <p style="margin:0;font-size:0.9rem;color:#c32221;font-style:italic;line-height:1.4;">If Pending TAL = Yes, enter the desired (current) increase percent and leave rents blank. Otherwise enter current and new rent (increase is calculated automatically).</p>
+            <p class="callout" style="margin:0;">If Pending TAL = Yes, enter the desired (current) increase percent and leave rents blank. Otherwise enter current and new rent (increase is calculated automatically).</p>
           </div>
         </div>
         <div class="field">
@@ -784,7 +776,7 @@ app.get("/single", (req, res) => {
           <div class="field">
             <label class="lbl" for="pendingTal">Pending TAL</label>
             <label class="chk" style="margin-top:0.3rem;"><input type="checkbox" id="pendingTal" name="pendingTal" value="Yes"><span class="box"></span>Unresolved Prior Renewal</label>
-            <div class="hint" style="margin-top:0.5rem;color:#c32221;white-space:nowrap;font-size:0.85rem;">If checked, the rents below will not factor into the renewal notice.</div>
+            <div class="hint" style="margin-top:0.5rem;color:var(--red-600);">If checked, the rents below will not factor into the renewal notice.</div>
           </div>
           <div class="field">
             <label class="lbl" for="increasePercent">Increase percent</label>
@@ -1975,26 +1967,55 @@ const APQ_EN_FILES = new Set([
   "letter-caution-bbq.pdf",
 ]);
 
+function apqLabel(f) {
+  let base = f.replace(/\.pdf$/i, "").replace(/[-_]/g, " ").replace(/\s+/g, " ").trim();
+  const fillable = /\bremplissable\b/i.test(base);
+  const version = (base.match(/\bv06 24\b/i) ? "v. 06-24" : (base.match(/(20\d\d)/) || [])[1]) || "";
+  base = base.replace(/\bremplissable\b/i, "").replace(/\bv06 24\b/i, "").replace(/(20\d\d)( \d\d)?\b/g, "")
+    .replace(/\bapq\b/ig, "").replace(/\bdynamique\b/i, "").replace(/\s+/g, " ").trim();
+  base = base.slice(0, 1).toUpperCase() + base.slice(1);
+  return { title: base || f, fillable, version };
+}
+
 function serveAPQ(lang, req, res) {
   const apqDir = path.join(__dirname, "useful", "apq");
-  let files = [];
+  // One row per form: the print PDF and its fillable twin (if any) side by side.
+  const groups = new Map();
   try {
-    files = fs.readdirSync(apqDir)
-      .filter(f => f.endsWith(".pdf") && (lang === "en" ? APQ_EN_FILES.has(f) : !APQ_EN_FILES.has(f)))
-      .sort()
-      .map(f => {
-        const label = f.replace(/\.pdf$/i, "").replace(/[-_]/g, " ").replace(/\s+/g, " ").trim()
-          .split(" ").map(s => s.slice(0, 1).toUpperCase() + s.slice(1)).join(" ").replace(/\bApq\b/g, "APQ");
-        return `<div class="card" style="margin-bottom:0.9rem;"><h2>${label}</h2><a class="downlink" href="/useful/apq/${encodeURIComponent(f)}" download>Download PDF &rarr;</a></div>`;
-      }).join("");
+    for (const f of fs.readdirSync(apqDir)) {
+      if (!f.endsWith(".pdf") || (lang === "en" ? !APQ_EN_FILES.has(f) : APQ_EN_FILES.has(f))) continue;
+      const d = apqLabel(f);
+      const key = d.title.toLowerCase() + "|" + d.version;
+      const g = groups.get(key) || { title: d.title, version: d.version, files: [] };
+      g.files.push(d.fillable ? { f, fill: true } : { f, fill: false });
+      groups.set(key, g);
+    }
   } catch (_) {}
+  const items = [...groups.values()].sort((a, b) => a.title.localeCompare(b.title, "fr"));
+  items.forEach(g => g.files.sort((a, b) => Number(a.fill) - Number(b.fill)));
+  const fillTxt = lang === "en" ? "Fillable" : "Remplissable";
+  const list = items.map(g =>
+    `<div class="doc row" data-q="${esc((g.title + " " + g.files.map(x => x.f).join(" ")).toLowerCase())}"><span class="fi">${icon("file")}</span><span class="t">${esc(g.title)}${g.version ? `<small>${esc(g.version)}</small>` : ""}</span><span class="acts">${g.files.map(x =>
+      `<a${x.fill ? ' class="fill"' : ""} href="/useful/apq/${encodeURIComponent(x.f)}" download>${icon("download")}${x.fill ? fillTxt : "PDF"}</a>`).join("")}</span></div>`
+  ).join("");
 
   const user = verifySession(readCookie(req));
-  const otherLang = lang === "en" ? "fr" : "en";
-  const otherLabel = { en: "Fran&ccedil;ais", fr: "English" }[lang];
-  const title = lang === "en" ? "APQ Forms (English)" : "Formulaires APQ (Fran&ccedil;ais)";
-  const header = `<h2>${title}</h2><div class="sub"><a href="/useful/apq/${otherLang}" style="color:var(--gold);font-weight:600;text-decoration:none">View in ${otherLabel} &rarr;</a></div>${files || "<p style='color:var(--muted)'>No forms found.</p>"}`;
-  res.type("html").send(layout(user, title, "/useful/apq/" + lang, header));
+  const t = lang === "en"
+    ? { title: "APQ forms", sub: "Notices and letters from the Association des propriétaires du Québec.", ph: "Search forms…", none: "No forms match your search.", n: "forms" }
+    : { title: "Formulaires APQ", sub: "Avis et lettres de l&rsquo;Association des propri&eacute;taires du Qu&eacute;bec.", ph: "Rechercher un formulaire…", none: "Aucun formulaire ne correspond.", n: "formulaires" };
+  const body = `<div class="page-head wide"><span class="eyebrow">Forms library</span><h1>${t.title}</h1><p>${t.sub}</p></div>
+<div class="doc-tools">
+  <div class="search">${icon("search")}<input type="search" id="docq" placeholder="${t.ph}" autocomplete="off"></div>
+  <div class="seg"><a href="/useful/apq/en"${lang === "en" ? ' class="on"' : ""}>English</a><a href="/useful/apq/fr"${lang === "fr" ? ' class="on"' : ""}>Fran&ccedil;ais</a></div>
+  <span class="doc-count" id="doccount">${items.length} ${t.n}</span>
+</div>
+<div class="doc-list" id="doclist">${list}</div>
+<p class="doc-empty" id="docempty">${t.none}</p>
+<script>
+(function(){var q=document.getElementById("docq"),docs=[].slice.call(document.querySelectorAll("#doclist .doc")),c=document.getElementById("doccount"),e=document.getElementById("docempty");
+q.addEventListener("input",function(){var v=q.value.trim().toLowerCase(),n=0;docs.forEach(function(d){var m=!v||d.dataset.q.indexOf(v)>-1;d.style.display=m?"":"none";if(m)n++});c.textContent=n+" ${t.n}";e.style.display=n?"none":"block"});})();
+</script>`;
+  res.type("html").send(layout(user, t.title, "/useful/apq/" + lang, body));
 }
 
 app.get("/useful/apq/en", requireAuth, (req, res) => serveAPQ("en", req, res));
@@ -2048,36 +2069,29 @@ const TAL_NOTICES_EN = [
   ]},
 ];
 
-app.get("/forms/en", requireAuth, (req, res) => {
-  // Self-hosted English forms
-  const hostedCards = TAL_FORMS.filter(f => f.section === "en").map(f =>
-    `<div class="card" style="margin-bottom:0.9rem;"><h2>${f.label}</h2><p>${f.desc}</p><a class="downlink" href="/tal-forms/${encodeURIComponent(f.filename)}" download>Download PDF &rarr;</a></div>`
+function talFormsPage(lang, req, res) {
+  const en = lang === "en";
+  const sections = en ? TAL_NOTICES_EN : TAL_NOTICES;
+  const hosted = TAL_FORMS.filter(f => f.section === lang).map(f =>
+    `<div class="feat-doc"><span class="eyebrow">${en ? "Mandatory form" : "Formulaire"}</span><h4>${f.label}</h4><p>${f.desc}</p><a class="downlink" href="/tal-forms/${encodeURIComponent(f.filename)}" download>${icon("download")}${en ? "Download PDF" : "T&eacute;l&eacute;charger le PDF"}</a></div>`
   ).join("");
-
-  // External TAL notice sections
-  const noticeSections = TAL_NOTICES_EN.map(sec =>
-    `<h2 class="sec-title">${sec.cat}</h2>
-     ${sec.items.map(item =>
-       `<div class="link-card"><a href="${item.url}" target="_blank" rel="noopener">${item.label}</a></div>`
-     ).join("")}`
+  const noticeSections = sections.map(sec =>
+    `<h2 class="sec-title">${sec.cat}</h2><div class="doc-list">${sec.items.map(item =>
+      `<a class="doc" href="${item.url}" target="_blank" rel="noopener"><span class="fi">${icon("file")}</span><span class="t">${item.label}</span><span class="dl">${icon("ext")}</span></a>`
+    ).join("")}</div>`
   ).join("");
+  const t = en
+    ? { title: "TAL forms", sub: "Official Tribunal administratif du logement forms and notice models.", src: "https://www.tal.gouv.qc.ca/en/models-of-notices/find-a-notice-model", note: "official notices may be updated by the Tribunal." }
+    : { title: "Formulaires TAL", sub: "Formulaires officiels et mod&egrave;les d&rsquo;avis du Tribunal administratif du logement.", src: "https://www.tal.gouv.qc.ca/fr/modeles-d-avis/trouver-un-modele-d-avis", note: "les avis officiels peuvent &ecirc;tre mis &agrave; jour par le Tribunal." };
+  const body = `<div class="page-head wide"><span class="eyebrow">Forms library</span><h1>${t.title}</h1><p>${t.sub}</p></div>
+<div class="doc-tools"><div class="seg"><a href="/forms/en"${en ? ' class="on"' : ""}>English</a><a href="/forms/fr"${!en ? ' class="on"' : ""}>Fran&ccedil;ais</a></div></div>
+<div class="feat-list">${hosted}</div>
+${noticeSections}
+<p class="smallnote">Source&nbsp;: <a href="${t.src}" target="_blank" rel="noopener">tal.gouv.qc.ca</a> &mdash; ${t.note}</p>`;
+  res.type("html").send(layout(verifySession(readCookie(req)), t.title, "/forms/" + lang, body));
+}
 
-  var body = "";
-  body += '<style>\n';
-  body += '  .card p{margin:0 0 0.7rem;font-size:0.85rem;color:var(--muted);line-height:1.5}\n';
-  body += '  .downlink{display:inline-block;background:var(--gold);color:#fff;font-weight:600;font-size:0.85rem;padding:0.45rem 1rem;border-radius:8px;text-decoration:none;cursor:pointer}\n';
-  body += '  .downlink:hover{background:#a8322f}\n';
-  body += '  h2.sec-title{font-size:0.82rem;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:var(--muted);margin:1.4rem 0 0.6rem;border-bottom:1px solid var(--line);padding-bottom:0.3rem}\n';
-  body += '  .link-card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:0.75rem 0.9rem;margin-bottom:0.4rem}\n';
-  body += '  .link-card a{color:var(--ink);text-decoration:none;font-size:0.88rem;font-weight:500;display:block}\n';
-  body += '  .link-card a:hover{color:var(--gold)}\n';
-  body += '</style>\n';
-  body += '<h2>English Forms</h2>\n<div class="sub">TAL forms &mdash; download, fill, and print as needed.</div>\n';
-  body += hostedCards + '\n';
-  body += noticeSections;
-  body += '\n<p class="smallnote">Source&nbsp;: <a href="https://www.tal.gouv.qc.ca/en/models-of-notices/find-a-notice-model" target="_blank" rel="noopener" style="color:var(--gold);">tal.gouv.qc.ca</a> &mdash; official notices may be updated by the Tribunal.</p>';
-  res.type("html").send(layout(req.user || "nicola", "English Forms", "/forms/en", body));
-});
+app.get("/forms/en", requireAuth, (req, res) => talFormsPage("en", req, res));
 
 // ── TAL notice forms hosted externally on tal.gouv.qc.ca (linked, not self-hosted) ──
 const TAL_NOTICES = [
@@ -2128,36 +2142,7 @@ const TAL_NOTICES = [
   ]},
 ];
 
-app.get("/forms/fr", requireAuth, (req, res) => {
-  // Self-hosted French forms
-  const hostedCards = TAL_FORMS.filter(f => f.section === "fr").map(f =>
-    `<div class="card" style="margin-bottom:0.9rem;"><h2>${f.label}</h2><p>${f.desc}</p><a class="downlink" href="/tal-forms/${encodeURIComponent(f.filename)}" download>Download PDF &rarr;</a></div>`
-  ).join("");
-
-  // External TAL notice sections (French)
-  const noticeSections = TAL_NOTICES.map(sec =>
-    `<h2 class="sec-title">${sec.cat}</h2>
-     ${sec.items.map(item =>
-       `<div class="link-card"><a href="${item.url}" target="_blank" rel="noopener">${item.label}</a></div>`
-     ).join("")}`
-  ).join("");
-
-  var body = "";
-  body += '<style>\n';
-  body += '  .card p{margin:0 0 0.7rem;font-size:0.85rem;color:var(--muted);line-height:1.5}\n';
-  body += '  .downlink{display:inline-block;background:var(--gold);color:#fff;font-weight:600;font-size:0.85rem;padding:0.45rem 1rem;border-radius:8px;text-decoration:none;cursor:pointer}\n';
-  body += '  .downlink:hover{background:#a8322f}\n';
-  body += '  h2.sec-title{font-size:0.82rem;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:var(--muted);margin:1.4rem 0 0.6rem;border-bottom:1px solid var(--line);padding-bottom:0.3rem}\n';
-  body += '  .link-card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:0.75rem 0.9rem;margin-bottom:0.4rem}\n';
-  body += '  .link-card a{color:var(--ink);text-decoration:none;font-size:0.88rem;font-weight:500;display:block}\n';
-  body += '  .link-card a:hover{color:var(--gold)}\n';
-  body += '</style>\n';
-  body += '<h2>Formulaires fran&ccedil;ais</h2>\n<div class="sub">Formulaires du TAL &mdash; t&eacute;l&eacute;chargez, remplissez et imprimez.</div>\n';
-  body += hostedCards + '\n';
-  body += noticeSections;
-  body += '\n<p class="smallnote">Source&nbsp;: <a href="https://www.tal.gouv.qc.ca/fr/modeles-d-avis/trouver-un-modele-d-avis" target="_blank" rel="noopener" style="color:var(--gold);">tal.gouv.qc.ca</a> &mdash; les avis officiels peuvent &#234;tre mis &#224; jour par le Tribunal.</p>';
-  res.type("html").send(layout(req.user || "nicola", "French Forms", "/forms/fr", body));
-});
+app.get("/forms/fr", requireAuth, (req, res) => talFormsPage("fr", req, res));
 
 app.get("/tal-forms/:file", requireAuth, (req, res) => {
   const fname = req.params.file;
