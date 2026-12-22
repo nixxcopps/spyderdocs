@@ -805,7 +805,10 @@ app.get("/single", (req, res) => {
       <input type="hidden" id="fmt" name="fmt" value="docx">
 
       <div class="card">
-        <h2>Notice details</h2>
+        <div class="senderhead">
+          <span class="eyebrow">Notice details</span>
+          <h2>Who is the notice for?</h2>
+        </div>
         <div class="grid2">
           <div class="field">
             <label class="lbl" for="langFr">Language</label>
@@ -894,7 +897,10 @@ app.get("/single", (req, res) => {
       </div>
 
       <div class="card">
-        <h2>Who is sending the notice?</h2>
+        <div class="senderhead">
+          <span class="eyebrow">Sender details</span>
+          <h2>Who is sending the notice?</h2>
+        </div>
         <div class="field">
           <label class="lbl" for="entityName">Company name</label>
           <input type="text" id="entityName" name="entityName" placeholder="e.g. Gestion Spyder Inc.">
