@@ -812,13 +812,10 @@ app.get("/single", (req, res) => {
             <label class="chk" style="margin-top:0.3rem;"><input type="checkbox" id="langFr" name="language" value="FR" checked><span class="box"></span>Français</label>
             <label class="chk" style="margin-top:0.3rem;"><input type="checkbox" id="langEn" name="language" value="EN"><span class="box"></span>English</label>
           </div>
-          <div style="display:flex;align-items:flex-start;padding-top:0.3rem;">
-            <p class="callout" style="margin:0;">If Pending TAL = Yes, enter the desired (current) increase percent and leave rents blank. Otherwise enter current and new rent (increase is calculated automatically).</p>
+          <div class="field">
+            <label class="lbl" for="noticeDate">Notice date</label>
+            <input type="date" id="noticeDate" name="noticeDate" required>
           </div>
-        </div>
-        <div class="field">
-          <label class="lbl" for="noticeDate">Notice date</label>
-          <input type="date" id="noticeDate" name="noticeDate" required>
         </div>
         <div class="field">
           <label class="lbl" for="tenantName">Tenant name</label>
@@ -861,7 +858,7 @@ app.get("/single", (req, res) => {
           <div class="field">
             <label class="lbl" for="pendingTal">Pending TAL</label>
             <label class="chk" style="margin-top:0.3rem;"><input type="checkbox" id="pendingTal" name="pendingTal" value="Yes"><span class="box"></span>Unresolved Prior Renewal</label>
-            <div class="hint" style="margin-top:0.5rem;color:var(--red-600);">If checked, the rents below will not factor into the renewal notice.</div>
+            <div class="hint" style="margin-top:0.5rem;color:var(--red-600);">If checked, enter only the increase percent. If not, enter both rents and the increase is calculated.</div>
           </div>
           <div class="field">
             <label class="lbl" for="increasePercent">Increase percent</label>
