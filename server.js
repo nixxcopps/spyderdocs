@@ -97,7 +97,7 @@ function layout(user, pageTitle, activeNav, bodyContent) {
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Playfair+Display:wght@600;700&display=swap" rel="stylesheet">
 <link rel="icon" type="image/png" sizes="32x32" href="/favicon-spyder-32.png">
 <link rel="icon" type="image/png" sizes="16x16" href="/favicon-spyder-16.png">
-<link rel="stylesheet" href="/static/style.css?v=13">
+<link rel="stylesheet" href="/static/style.css?v=14">
 <style>
 .repair-head{display:grid;grid-template-columns:1fr 100px 100px 70px 110px 30px;gap:0.5rem;margin:0.5rem 0;font-size:0.72rem;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:0.05em}
 .repair-row{display:grid;grid-template-columns:1fr 100px 100px 70px 110px 30px;gap:0.5rem;align-items:center;margin-bottom:0.5rem}
@@ -235,7 +235,7 @@ function loginPage(hasError) {
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&family=Playfair+Display:wght@600;700&display=swap" rel="stylesheet">
 <link rel="icon" type="image/png" sizes="32x32" href="/favicon-spyder-32.png">
 <link rel="icon" type="image/png" sizes="16x16" href="/favicon-spyder-16.png">
-<link rel="stylesheet" href="/static/style.css?v=13">
+<link rel="stylesheet" href="/static/style.css?v=14">
 <style>
   body { min-height: 100vh; background: radial-gradient(1200px 600px at 15% -10%, #efe7da 0%, transparent 60%), radial-gradient(900px 500px at 110% 110%, #f2dedb 0%, transparent 55%), var(--bg); display: flex; align-items: center; justify-content: center; padding: 1rem; }
   .card { max-width: 400px; width: 100%; box-shadow: var(--shadow-lg); padding: 2.4rem 2.4rem 2rem; border-radius: 20px; }
@@ -578,8 +578,7 @@ app.get("/batch", (req, res) => {
       <form id="genForm" action="/generate" method="post" enctype="multipart/form-data">
         <div class="senderhead">
           <span class="eyebrow">Sender details</span>
-          <h2>Who is sending the notices?</h2>
-          <p>Applied to every notice in the batch &mdash; no sender columns needed in the data sheet.</p>
+          <h2>Who is sending the notices? <span class="aside">(used on every notice)</span></h2>
         </div>
 
         <div class="field">
@@ -635,7 +634,7 @@ app.get("/batch", (req, res) => {
 
         <hr class="divider">
 
-        <div class="callout"><strong>Required:</strong> <a href="/sample">Download the sample data sheet</a> &mdash; <code>sample_data_template-2.xlsx</code> shows the columns, ready to fill in and upload.</div>
+        <div class="callout"><strong>Required:</strong> <span><a href="/sample">Download the sample data sheet</a> &mdash; <code>sample_data_template-2.xlsx</code> shows the columns, ready to fill in and upload.</span></div>
 
         <div class="field">
           <label class="lbl" for="dataFile">Data Sheet Upload <span class="opt">(.xlsx &mdash; one row per tenant)</span></label>

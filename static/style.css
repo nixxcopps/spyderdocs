@@ -120,7 +120,7 @@ input[type=checkbox],input[type=radio]{width:auto}
 /* File upload + checkbox + senderhead */
 label.drop{display:flex;align-items:center;gap:.75rem;padding:.75rem .9rem;border:1.5px dashed var(--line-2);border-radius:var(--r);background:#fcfbf8;cursor:pointer;font-size:.88rem;transition:border-color .12s,background .12s}
 label.drop:hover{border-color:var(--red);background:var(--red-50)}
-label.drop .chip{background:var(--ink);color:#fff;padding:.32rem .75rem;border-radius:6px;font-weight:600;font-size:.78rem}
+label.drop .chip{white-space:nowrap;background:var(--ink);color:#fff;padding:.32rem .75rem;border-radius:6px;font-weight:600;font-size:.78rem}
 label.drop .fname{color:var(--muted);font-size:.85rem}
 label.drop .fname.empty{font-style:italic}
 label.drop input{display:none}
@@ -131,8 +131,10 @@ label.chk input[type=checkbox]{width:1.05rem;height:1.05rem;accent-color:var(--r
 .senderhead.split>:first-child{grid-column:span 2}
 @media(max-width:720px){.senderhead.split{grid-template-columns:1fr}.senderhead.split>:first-child{grid-column:auto}}
 .card .senderhead h2{margin:0 0 .2rem;font-size:1.05rem;font-weight:700}
+.senderhead h2 .aside{font-size:.78rem;font-weight:400;letter-spacing:0;color:var(--muted)}
 .senderhead p{margin:0;font-size:.84rem;color:var(--muted)}
 .smallnote{font-size:.8rem;color:var(--muted);margin-top:1.5rem}
+.callout>span{min-width:0;overflow-wrap:anywhere}
 .callout{display:flex;gap:.6rem;align-items:flex-start;background:var(--red-50);border:1px solid var(--red-100);color:#7d2422;border-radius:10px;padding:.7rem .85rem;font-size:.84rem;line-height:1.45}
 
 /* Tables */
