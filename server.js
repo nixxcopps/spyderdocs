@@ -75,7 +75,7 @@ const PAGE_GUIDES = {
     ["Valid until the case ends", "The company can also revoke it in writing."],
     ["Signing date", "Enter the day it will be signed. The date is required, as it is printed in the document."],
     ["Fields left blank", "For an inc., the document falls back on Soci&eacute;t&eacute; Immobili&egrave;re Latella Enr., Carmine Latella and Nicola Coppola. Fill them in for any other company."],
-    ["Who signs", "The signatory of an inc., every partner of a SENC, or the general partner of a SEC. Then the representative signs to accept the mandate."],
+    ["Who signs", "The signatory of an inc., every partner of a SENC, the general partner of a SEC, or the owner of an enr. Then the representative signs to accept the mandate."],
     ["Fixed wording", "The text says it is signed in Montr&eacute;al and, for an inc., that the signatory is the president. Use the Word version to change either."],
   ],
   "/cautionnement": [
@@ -1169,6 +1169,7 @@ const COMPANY_RULES = {
   inc: "At the hearing, an officer needs a copy of the company&rsquo;s REQ record. Anyone else, except a lawyer, also needs a board resolution.",
   senc: "Every partner signs. The TAL lists only the partners or a lawyer as representatives, so check with the TAL before sending anyone else.",
   sec: "Only the general partner can act, so the limited partners don&rsquo;t sign. If the general partner is a company, the rules for an inc. apply to it.",
+  enr: "The owner signs in their own name and can send anyone they choose. If the REQ shows that a company or partnership owns the business name, pick that type instead.",
 };
 
 app.get("/procuration", (req, res) => {
@@ -1203,6 +1204,7 @@ app.get("/procuration", (req, res) => {
             <option value="inc">Inc.</option>
             <option value="senc">SENC (general partnership)</option>
             <option value="sec">SEC (limited partnership)</option>
+            <option value="enr">Enr. (sole owner)</option>
           </select>
         </div>
         <div class="field span2">
@@ -1219,6 +1221,12 @@ app.get("/procuration", (req, res) => {
         <div class="field">
           <label class="lbl" for="generalPartner">General partner (commandit&eacute;)</label>
           <input type="text" id="generalPartner" name="generalPartner" required placeholder="e.g. 9123456 Canada Inc.">
+        </div>
+      </fieldset>
+      <fieldset class="bare" data-for="enr">
+        <div class="field">
+          <label class="lbl" for="owner">Owner&rsquo;s full name</label>
+          <input type="text" id="owner" name="owner" required placeholder="e.g. John Smith">
         </div>
       </fieldset>
       <fieldset class="bare grid2" data-for="inc sec">
@@ -1313,6 +1321,7 @@ app.get("/procuration", (req, res) => {
         if (el.tagName === "FIELDSET") el.disabled = !on;
       });
       document.getElementById("company").required = type.value !== "inc";
+      document.querySelector("label[for=company]").textContent = type.value === "enr" ? "Business name" : "Company name";
       document.getElementById("signatory").required = type.value === "sec";
     }
     addPartner(); addPartner();
@@ -1372,7 +1381,7 @@ app.get("/procuration", (req, res) => {
 function procurationParams(body) {
   const s = (k) => String(body?.[k] || "").trim();
   const list = (k) => [].concat(body?.[k] ?? []).map((v) => String(v).trim());
-  const companyType = ["senc", "sec"].includes(s("companyType")) ? s("companyType") : "inc";
+  const companyType = ["senc", "sec", "enr"].includes(s("companyType")) ? s("companyType") : "inc";
   const signedBy = list("partnerSignedBy");
   return {
     companyType,
@@ -1380,6 +1389,7 @@ function procurationParams(body) {
       ? list("partnerName").map((name, i) => ({ name, signedBy: signedBy[i] || "" })).filter((x) => x.name)
       : [],
     generalPartner: companyType === "sec" ? s("generalPartner") : "",
+    owner: companyType === "enr" ? s("owner") : "",
     tenant: s("tenant"),
     tenant2: s("tenant2"),
     dossier: s("dossier"),
