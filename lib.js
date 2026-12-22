@@ -204,7 +204,7 @@ async function generateRows(rows, outDir, assetsDir, signatureImage, sender) {
           properties: {
             page: {
               size: { width: 12240, height: 15840 }, // 8.5 x 11 (letter)
-              margin: { top: 1080, bottom: 1080, left: 850, right: 850 },
+              margin: { top: 720, bottom: 720, left: 850, right: 850 },
             },
           },
           children,

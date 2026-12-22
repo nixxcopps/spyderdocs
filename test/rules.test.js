@@ -63,3 +63,16 @@ test("a shared issue is listed once", () => {
   const all = ["A", "B", "C", "D"].map((tenant) => ({ tenant, issues: ["x"] }));
   assert.deepEqual(summarize(all), ["All 4 notices: x."]);
 });
+test("the French notice reproduces the regulation's Schedule I wording", () => {
+  // T-15.01, r. 1.1, annexe I: phrases the notice once paraphrased.
+  const { buildFrenchNotice } = require("../templates/fr");
+  const text = JSON.stringify(buildFrenchNotice({}));
+  for (const phrase of [
+    "a le choix entre 3 réponses",
+    "Je ne renouvelle pas mon bail et je quitterai le logement à la fin du bail.",
+    "doit en aviser le locateur dans le mois",
+    "oblige toutefois le locataire à quitter",
+    "depuis 5 ans ou moins",
+    "avoir accès aux données pertinentes",
+  ]) assert.ok(text.includes(phrase), phrase);
+});
