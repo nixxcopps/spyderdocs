@@ -37,6 +37,13 @@ test("a SEC is signed for its general partner only", async () => {
   assert.match(t, /Agissant pour Gestion XYZ inc\., commandité/);
   assert.match(await text({ companyType: "sec", generalPartner: "Jean Roy" }), /en qualité de commandité/);
 });
+test("an enr. is signed by its owner personally", async () => {
+  const t = await text({ companyType: "enr", company: "Les appartements Gété enr.", owner: "Ginette Tremblay" });
+  assert.equal(lines(t), 2);
+  assert.match(t, /Ginette Tremblay, faisant affaires sous le nom de Les appartements Gété enr\./);
+  assert.doesNotMatch(t, /Société|société|président/);
+  assert.match(missingForType({ companyType: "enr", company: "A" }), /owner/);
+});
 test("asks for the partners or the general partner", () => {
   assert.equal(missingForType({ companyType: "inc" }), null);
   assert.match(missingForType({ companyType: "senc", company: "A", partners: [{ name: "B" }] }), /every partner/);

@@ -55,7 +55,11 @@ function isRealDate(day, month, year) {
 
 // What the form still needs for this company type, or null. An inc. can be left blank:
 // the document then falls back on its default company and signatory.
-function missingForType({ companyType, company, partners = [], generalPartner, signatory }) {
+function missingForType({ companyType, company, partners = [], generalPartner, owner, signatory }) {
+  if (companyType === "enr") {
+    if (!company) return "Enter the business name.";
+    if (!owner) return "Enter the owner's name.";
+  }
   if (companyType === "senc") {
     if (!company) return "Enter the company name.";
     if (partners.length < 2) return "Enter the name of every partner. A SENC has at least two.";
@@ -99,23 +103,44 @@ function partnerSignatures(partners) {
 }
 
 // The parts of the document that depend on the company type.
-function typeWording({ companyType, company, partners, generalPartner, signatory, signatoryTitle }) {
+function typeWording({ companyType, company, partners, generalPartner, owner, signatory, signatoryTitle }) {
+  const signatures = (name, title) => [
+    p(SIGN_LINE, { size: SZ_SIGN, spacingAfter: 60 }),
+    p(name.toUpperCase(), { bold: true, size: SZ_SIGN, spacingAfter: 40 }),
+    p(title, { size: SZ_SIGN, spacingAfter: 300 }),
+  ];
+  // An "enr." is only a business name: its owner gives the mandate personally.
+  if (companyType === "enr") {
+    return {
+      capacity: "Je, soussigné(e) :",
+      party: `${owner}, faisant affaires sous le nom de ${company} (ci-après le « Mandant »),`,
+      authority: "déclare ce qui suit :",
+      grantor: "le Mandant",
+      the: "le Mandant", of: "du Mandant", pronoun: "le",
+      signed: "EN FOI DE QUOI, J'AI SIGNÉ :",
+      interests: "du Mandant",
+      signatures: signatures(owner, `Faisant affaires sous le nom de ${company}`),
+    };
+  }
+  const shared = {
+    party: `${company} (ci-après la « Société »),`,
+    the: "la Société", of: "de la Société", pronoun: "la",
+    signed: "EN FOI DE QUOI, NOUS AVONS SIGNÉ :",
+    interests: `de ${/^Soci[eé]t[eé]/i.test(company) ? "la " : ""}${company}`,
+  };
   if (companyType === "senc") {
     return {
+      ...shared,
       capacity: "Agissant en qualité d'associés de la société en nom collectif :",
       authority: "étant tous les associés de celle-ci et dûment autorisés à l'engager aux présentes, déclarons ce qui suit :",
       grantor: "la Société, par tous ses associés,",
       signatures: [partnerSignatures(partners)],
     };
   }
-  const signatures = (name, title) => [
-    p(SIGN_LINE, { size: SZ_SIGN, spacingAfter: 60 }),
-    p(name.toUpperCase(), { bold: true, size: SZ_SIGN, spacingAfter: 40 }),
-    p(title, { size: SZ_SIGN, spacingAfter: 300 }),
-  ];
   if (companyType === "sec") {
     const isSelf = signatory.toLowerCase() === generalPartner.toLowerCase();
     return {
+      ...shared,
       capacity: isSelf
         ? "Agissant en qualité de commandité de la société en commandite :"
         : `Agissant pour ${generalPartner}, commandité de la société en commandite :`,
@@ -127,6 +152,7 @@ function typeWording({ companyType, company, partners, generalPartner, signatory
     };
   }
   return {
+    ...shared,
     capacity: "Agissant en qualité de président de la société :",
     authority: "dûment autorisés à engager celle-ci aux présentes, déclarons ce qui suit :",
     grantor: "la Société",
@@ -134,7 +160,7 @@ function typeWording({ companyType, company, partners, generalPartner, signatory
   };
 }
 
-function buildProcuration({ companyType, partners, generalPartner, tenant, tenant2, dossier, company, signatory, signatoryTitle, mandataire, mandataireTitle, honorific, day, month, year }) {
+function buildProcuration({ companyType, partners, generalPartner, owner, tenant, tenant2, dossier, company, signatory, signatoryTitle, mandataire, mandataireTitle, honorific, day, month, year }) {
   const m = (mandataire || "Nicola Coppola").trim();
   const h = honorific ? honorific + " " : "";
   const tenants = [tenant, tenant2].filter(Boolean).map((t) => t.trim()).join(" et ");
@@ -145,7 +171,8 @@ function buildProcuration({ companyType, partners, generalPartner, tenant, tenan
   // page; with more, the whole acceptance section moves to the second page.
   const tight = companyType === "senc" && partners.length > 2;
   const gap = (after) => (tight ? [] : [blank(after)]);
-  const wording = typeWording({ companyType, company, partners, generalPartner, signatory, signatoryTitle });
+  const wording = typeWording({ companyType, company, partners, generalPartner, owner, signatory, signatoryTitle });
+  const { the, of } = wording;
   const children = [
     p("PROCURATION", { bold: true, size: SZ_TITLE, alignment: AlignmentType.CENTER, spacingAfter: 120 }),
     p("Mandat de représentation devant le Tribunal administratif du logement", {
@@ -153,35 +180,35 @@ function buildProcuration({ companyType, partners, generalPartner, tenant, tenan
     }),
     p(dossierLine, { bold: true, spacingAfter: 260 }),
     p(wording.capacity, { spacingAfter: 60 }),
-    p(`${company} (ci-après la « Société »),`, { bold: true, spacingAfter: 60 }),
+    p(wording.party, { bold: true, spacingAfter: 60 }),
     p(wording.authority, { spacingAfter: 220 }),
     bullet(
-      `Par les présentes, ${wording.grantor} constitue et nomme ${h}${m} à titre de mandataire, avec plein pouvoir de la représenter, en son nom et pour son compte, dans tout dossier introduit devant le Tribunal administratif du logement impliquant la Société, notamment :`,
+      `Par les présentes, ${wording.grantor} constitue et nomme ${h}${m} à titre de mandataire, avec plein pouvoir de ${wording.pronoun} représenter, en son nom et pour son compte, dans tout dossier introduit devant le Tribunal administratif du logement impliquant ${the}, notamment :`,
       { spacingAfter: 100 }
     ),
-    subBullet("de comparaître pour et au nom de la Société devant le Tribunal administratif du logement;"),
+    subBullet(`de comparaître pour et au nom ${of} devant le Tribunal administratif du logement;`),
     subBullet("de produire tout document et de présenter et recevoir toute preuve;"),
     subBullet("de faire toute admission et de présenter toute défense;"),
     subBullet("de négocier et de conclure toute entente ou tout règlement;"),
     subBullet(
-      "et généralement, de poser tout acte et prendre toute mesure qu'il jugera utile ou nécessaire à la bonne représentation des intérêts de la Société dans le cadre de ce dossier.",
+      `et généralement, de poser tout acte et prendre toute mesure qu'il jugera utile ou nécessaire à la bonne représentation des intérêts ${of} dans le cadre de ce dossier.`,
       { spacingAfter: 180 }
     ),
     bullet(
-      `La Société ratifie d'avance tout acte accompli par son mandataire, ${h}${m}, dans les limites du présent mandat.`
+      `${the[0].toUpperCase() + the.slice(1)} ratifie d'avance tout acte accompli par son mandataire, ${h}${m}, dans les limites du présent mandat.`
     ),
     bullet(
-      "La présente procuration demeure valide jusqu'à révocation écrite par la Société ou jusqu'au règlement final du dossier visé."
+      `La présente procuration demeure valide jusqu'à révocation écrite par ${the} ou jusqu'au règlement final du dossier visé.`
     ),
     ...gap(160),
-    p("EN FOI DE QUOI, NOUS AVONS SIGNÉ :", { bold: true, spacingAfter: 200 }),
+    p(wording.signed, { bold: true, spacingAfter: 200 }),
     p(`À Montréal, ce ${ordinalDay(Number(day))} jour de ${month} ${year}`, { spacingAfter: 340 }),
     ...gap(60),
     ...wording.signatures,
     ...gap(120),
     p("ACCEPTATION DU MANDAT", { bold: true, spacingAfter: 200, keepNext: true }),
     p(
-      `Je, soussigné, ${m}, accepte le mandat qui précède et m'engage à représenter les intérêts de ${/^Soci[eé]t[eé]/i.test(company) ? "la " : ""}${company} avec diligence dans le cadre du dossier visé devant le Tribunal administratif du logement.`,
+      `Je, soussigné, ${m}, accepte le mandat qui précède et m'engage à représenter les intérêts ${wording.interests} avec diligence dans le cadre du dossier visé devant le Tribunal administratif du logement.`,
       { spacingAfter: tight ? 480 : 160, keepNext: true }
     ),
     ...gap(200),
