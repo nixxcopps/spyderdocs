@@ -13,7 +13,7 @@ const { generateRows, readRows, checkRows, TEMPLATE_NAME, sanitizeFilename } = r
 const usage = require("./usage");
 const users = require("./users");
 const adminRouter = require("./admin");
-const { buildProcuration, isRealDate } = require("./procuration");
+const { buildProcuration, isRealDate, missingForType } = require("./procuration");
 const { calculate, InputError, BASE_PCT, BASE_PCT_PERIOD } = require("./fixation");
 const { buildSummary } = require("./fixation-pdf");
 const { buildCautionnement } = require("./cautionnement");
@@ -74,9 +74,9 @@ const PAGE_GUIDES = {
   "/procuration": [
     ["Valid until the case ends", "The company can also revoke it in writing."],
     ["Signing date", "Enter the day it will be signed. The date is required, as it is printed in the document."],
-    ["Fields left blank", "The document falls back on Soci&eacute;t&eacute; Immobili&egrave;re Latella Enr., Carmine Latella and Nicola Coppola. Fill them in for any other company."],
-    ["Two signatures", "The company&rsquo;s signatory signs first, then the representative signs to accept the mandate."],
-    ["Fixed wording", "The text says the signatory is the company&rsquo;s president and that it is signed in Montr&eacute;al. Use the Word version to change either."],
+    ["Fields left blank", "For an inc., the document falls back on Soci&eacute;t&eacute; Immobili&egrave;re Latella Enr., Carmine Latella and Nicola Coppola. Fill them in for any other company."],
+    ["Who signs", "The signatory of an inc., every partner of a SENC, or the general partner of a SEC. Then the representative signs to accept the mandate."],
+    ["Fixed wording", "The text says it is signed in Montr&eacute;al and, for an inc., that the signatory is the president. Use the Word version to change either."],
   ],
   "/cautionnement": [
     ["Cinq ans au maximum", "Le cautionnement couvre le bail et ses renouvellements."],
@@ -121,7 +121,7 @@ function layout(user, pageTitle, activeNav, bodyContent) {
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Playfair+Display:wght@600;700&display=swap" rel="stylesheet">
 <link rel="icon" type="image/png" sizes="32x32" href="/favicon-spyder-32.png">
 <link rel="icon" type="image/png" sizes="16x16" href="/favicon-spyder-16.png">
-<link rel="stylesheet" href="/static/style.css?v=15">
+<link rel="stylesheet" href="/static/style.css?v=16">
 <style>
 .repair-head{display:grid;grid-template-columns:1fr 100px 100px 70px 110px 30px;gap:0.5rem;margin:0.5rem 0;font-size:0.72rem;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:0.05em}
 .repair-row{display:grid;grid-template-columns:1fr 100px 100px 70px 110px 30px;gap:0.5rem;align-items:center;margin-bottom:0.5rem}
@@ -259,7 +259,7 @@ function loginPage(hasError) {
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&family=Playfair+Display:wght@600;700&display=swap" rel="stylesheet">
 <link rel="icon" type="image/png" sizes="32x32" href="/favicon-spyder-32.png">
 <link rel="icon" type="image/png" sizes="16x16" href="/favicon-spyder-16.png">
-<link rel="stylesheet" href="/static/style.css?v=15">
+<link rel="stylesheet" href="/static/style.css?v=16">
 <style>
   body { min-height: 100vh; background: radial-gradient(1200px 600px at 15% -10%, #efe7da 0%, transparent 60%), radial-gradient(900px 500px at 110% 110%, #f2dedb 0%, transparent 55%), var(--bg); display: flex; align-items: center; justify-content: center; padding: 1rem; }
   .card { max-width: 400px; width: 100%; box-shadow: var(--shadow-lg); padding: 2.4rem 2.4rem 2rem; border-radius: 20px; }
@@ -1163,6 +1163,14 @@ app.get("/single", (req, res) => {
 `));
 });
 
+// Who can act for each company type, from the TAL's page on representation at a hearing.
+const TAL_REPRESENTATION_URL = "https://www.tal.gouv.qc.ca/en/Who-may-represent-a-person-at-a-hearing";
+const COMPANY_RULES = {
+  inc: "At the hearing, an officer needs a copy of the company&rsquo;s REQ record. Anyone else, except a lawyer, also needs a board resolution.",
+  senc: "Every partner signs. The TAL lists only the partners or a lawyer as representatives, so check with the TAL before sending anyone else.",
+  sec: "Only the general partner can act, so the limited partners don&rsquo;t sign. If the general partner is a company, the rules for an inc. apply to it.",
+};
+
 app.get("/procuration", (req, res) => {
   const user = verifySession(readCookie(req));
   const body = `
@@ -1188,11 +1196,32 @@ app.get("/procuration", (req, res) => {
 
     <div class="card">
       ${sectionHead("Company details", "Who is giving the mandate?")}
-      <div class="field">
-        <label class="lbl" for="company">Company name</label>
-        <input type="text" id="company" name="company" placeholder="e.g. 1777777 Canada Inc.">
+      <div class="grid3">
+        <div class="field">
+          <label class="lbl" for="companyType">Company type</label>
+          <select id="companyType" name="companyType">
+            <option value="inc">Inc.</option>
+            <option value="senc">SENC (general partnership)</option>
+            <option value="sec">SEC (limited partnership)</option>
+          </select>
+        </div>
+        <div class="field span2">
+          <label class="lbl" for="company">Company name</label>
+          <input type="text" id="company" name="company" placeholder="e.g. 1777777 Canada Inc.">
+        </div>
       </div>
-      <div class="grid2">
+      ${Object.entries(COMPANY_RULES).map(([type, rule]) => `<p class="hint tight" data-for="${type}">${rule} <a href="${TAL_REPRESENTATION_URL}" target="_blank" rel="noopener">TAL rules</a></p>`).join("\n      ")}
+      <fieldset class="bare" data-for="senc">
+        <div id="partners"></div>
+        <button type="button" class="dlbtn" id="addPartner">+ Add a partner</button>
+      </fieldset>
+      <fieldset class="bare" data-for="sec">
+        <div class="field">
+          <label class="lbl" for="generalPartner">General partner (commandit&eacute;)</label>
+          <input type="text" id="generalPartner" name="generalPartner" required placeholder="e.g. 9123456 Canada Inc.">
+        </div>
+      </fieldset>
+      <fieldset class="bare grid2" data-for="inc sec">
         <div class="field">
           <label class="lbl" for="signatory">Signatory name</label>
           <input type="text" id="signatory" name="signatory" placeholder="e.g. John Smith">
@@ -1201,7 +1230,7 @@ app.get("/procuration", (req, res) => {
           <label class="lbl" for="signatoryTitle">Signatory title</label>
           <input type="text" id="signatoryTitle" name="signatoryTitle" placeholder="e.g. Pr&eacute;sident.">
         </div>
-      </div>
+      </fieldset>
     </div>
 
     <div class="card">
@@ -1255,6 +1284,41 @@ app.get("/procuration", (req, res) => {
 <script>
   (function () {
     var form = document.getElementById("procForm");
+    var type = document.getElementById("companyType");
+    var partners = document.getElementById("partners");
+    function addPartner() {
+      var row = document.createElement("div");
+      row.className = "partner-row";
+      row.innerHTML = '<div class="field"><label class="lbl"></label><input type="text" name="partnerName" required placeholder="e.g. John Smith"></div>' +
+        '<div class="field"><label class="lbl">Signed by <span class="opt">(if the partner is a company)</span></label><input type="text" name="partnerSignedBy" placeholder="e.g. Jane Smith"></div>' +
+        '<button type="button" class="dlbtn">Remove</button>';
+      row.querySelector("button").addEventListener("click", function () { row.remove(); numberPartners(); });
+      partners.appendChild(row);
+      numberPartners();
+      return row;
+    }
+    // Labels follow the order, and the last two partners can't be removed.
+    function numberPartners() {
+      Array.prototype.forEach.call(partners.children, function (row, i) {
+        row.querySelector("label").textContent = "Partner " + (i + 1);
+        row.querySelectorAll("label").forEach(function (l, j) { l.htmlFor = row.querySelectorAll("input")[j].id = "partner" + (i + 1) + (j ? "SignedBy" : ""); });
+        row.querySelector("button").hidden = partners.children.length <= 2;
+      });
+    }
+    // Fields of the other types are disabled too, so they are neither checked nor sent.
+    function showType() {
+      form.querySelectorAll("[data-for]").forEach(function (el) {
+        var on = el.dataset.for.split(" ").indexOf(type.value) >= 0;
+        el.hidden = !on;
+        if (el.tagName === "FIELDSET") el.disabled = !on;
+      });
+      document.getElementById("company").required = type.value !== "inc";
+      document.getElementById("signatory").required = type.value === "sec";
+    }
+    addPartner(); addPartner();
+    document.getElementById("addPartner").addEventListener("click", function () { addPartner().querySelector("input").focus(); });
+    type.addEventListener("change", showType);
+    showType();
     var btnDocx = document.getElementById("btnDocx");
     var btnPdf = document.getElementById("btnPdf");
     var status = document.getElementById("status");
@@ -1307,11 +1371,19 @@ app.get("/procuration", (req, res) => {
 // the history is the same document.
 function procurationParams(body) {
   const s = (k) => String(body?.[k] || "").trim();
+  const list = (k) => [].concat(body?.[k] ?? []).map((v) => String(v).trim());
+  const companyType = ["senc", "sec"].includes(s("companyType")) ? s("companyType") : "inc";
+  const signedBy = list("partnerSignedBy");
   return {
+    companyType,
+    partners: companyType === "senc"
+      ? list("partnerName").map((name, i) => ({ name, signedBy: signedBy[i] || "" })).filter((x) => x.name)
+      : [],
+    generalPartner: companyType === "sec" ? s("generalPartner") : "",
     tenant: s("tenant"),
     tenant2: s("tenant2"),
     dossier: s("dossier"),
-    company: s("company") || "Société Immobilière Latella Enr.",
+    company: s("company") || (companyType === "inc" ? "Société Immobilière Latella Enr." : ""),
     signatory: s("signatory"),
     signatoryTitle: s("signatoryTitle"),
     mandataire: s("mandataire"),
@@ -1340,6 +1412,11 @@ app.post(
       if (!Number(req.body?.year) || !isRealDate(params.day, params.month, params.year)) {
         cleanup(workDir);
         return res.status(400).send("Enter a valid signing date.");
+      }
+      const missing = missingForType(params);
+      if (missing) {
+        cleanup(workDir);
+        return res.status(400).send(missing);
       }
       const doc = buildProcuration(params);
       const today = new Date();

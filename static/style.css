@@ -97,6 +97,12 @@ input[type=checkbox],input[type=radio]{width:auto}
 .grid3 .span2{grid-column:span 2}
 @media(max-width:720px){.grid2,.grid3{grid-template-columns:1fr}.grid3 .span2{grid-column:auto}}
 
+fieldset.bare{min-width:0;margin:0;padding:0;border:0}
+fieldset[hidden]{display:none}
+.partner-row{display:grid;grid-template-columns:1fr 1fr auto;gap:0 1rem;align-items:end}
+.partner-row .dlbtn{margin-bottom:1.25rem}
+@media(max-width:720px){.partner-row{grid-template-columns:1fr}.partner-row .dlbtn{justify-self:start}}
+
 /* Buttons */
 .btnrow{display:flex;gap:.75rem;margin-top:1.5rem}
 .go{flex:1;display:inline-flex;align-items:center;justify-content:center;gap:.5rem;padding:.8rem 1rem;border:1px solid transparent;border-radius:10px;background:var(--red);color:#fff;font-family:inherit;font-weight:600;font-size:.93rem;cursor:pointer;box-shadow:0 1px 2px rgba(168,28,26,.25);transition:background .12s,transform .06s}
