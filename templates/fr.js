@@ -243,11 +243,11 @@ function buildFrenchNotice(d) {
           new TextRun({ text: "\u27A2 SINON LE BAIL SERA RENOUVELÉ AUX NOUVELLES CONDITIONS.", bold: true, italics: true, font: FONT, size: SZ_FIXED }),
         ],
       }),
-      p("Le locataire qui reçoit cet avis a le choix entre TROIS réponses\u00A0:", { italic: true, spacingAfter: 50 }),
+      p("Le locataire qui reçoit cet avis a le choix entre 3 réponses\u00A0:", { italic: true, spacingAfter: 50 }),
       ...[
         "J'accepte le renouvellement du bail avec ses modifications;",
         "Je refuse les modifications proposées et je renouvelle mon bail;",
-        "Je ne renouvellerai pas mon bail et je quitterai le logement à la fin du bail.",
+        "Je ne renouvelle pas mon bail et je quitterai le logement à la fin du bail.",
       ].map(
         (t) =>
           new Paragraph({
@@ -257,12 +257,12 @@ function buildFrenchNotice(d) {
           })
       ),
       p(
-        "Le locataire qui refuse les modifications ou qui a l'intention de quitter le logement à la fin du bail doit aviser le locateur dans le mois de la réception de l'avis de modification du bail. S'il omet de le faire, il est réputé avoir accepté la reconduction du bail aux conditions proposées par le locateur. Le refus des modifications proposées oblige le locataire à quitter le logement à la fin du bail dans les cas suivants (art. 1945 et 1955 C.c.Q.)\u00A0:",
+        "Le locataire qui refuse les modifications ou qui a l'intention de quitter le logement à la fin du bail doit en aviser le locateur dans le mois de la réception de l'avis de modification du bail. S'il omet de le faire, il est réputé avoir accepté la reconduction du bail aux conditions proposées par le locateur. Le refus des modifications proposées oblige toutefois le locataire à quitter le logement à la fin du bail dans les cas suivants (a. 1945 et 1955 C.c.Q)\u00A0:",
         { italic: true, spacingAfter: 50 }
       ),
       ...[
         "la section du bail relative aux restrictions au droit à la fixation du loyer et à la modification du bail indique que le logement est situé dans une coopérative d'habitation dont le locataire est membre;",
-        "la section du bail relative aux restrictions au droit à la fixation du loyer et à la modification du bail indique que le logement est situé dans un immeuble construit ou dont l'affectation a été changée depuis cinq ans ou moins.",
+        "la section du bail relative aux restrictions au droit à la fixation du loyer et à la modification du bail indique que le logement est situé dans un immeuble construit ou dont l'affectation a été changée depuis 5 ans ou moins.",
       ].map(
         (t) =>
           new Paragraph({
@@ -280,7 +280,7 @@ function buildFrenchNotice(d) {
         { italic: true, spacingAfter: 50 }
       ),
       p(
-        "Les frais liés à la demande du locateur sont à sa charge. Le Tribunal a toutefois la discrétion d'ordonner au locataire de rembourser ces frais, notamment lorsque le Tribunal accorde une augmentation au moins égale à celle demandée par le locateur dans l'avis de modification du bail et que celui-ci avait, avant le dépôt de son recours, permis au locataire d'avoir accès à des données pertinentes afin de prendre une décision éclairée sur l'augmentation. D'autres conditions peuvent s'appliquer selon les circonstances.",
+        "Les frais liés à la demande du locateur sont à sa charge. Le Tribunal a toutefois la discrétion d'ordonner au locataire de rembourser ces frais, notamment lorsque le Tribunal accorde une augmentation au moins égale à celle demandée par le locateur dans l'avis de modification du bail et que celui-ci avait, avant le dépôt de son recours, permis au locataire d'avoir accès aux données pertinentes afin de prendre une décision éclairée sur l'augmentation. D'autres conditions peuvent s'appliquer selon les circonstances.",
         { italic: true, spacingAfter: 0 }
       ),
     ])
