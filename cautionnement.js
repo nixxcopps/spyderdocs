@@ -77,25 +77,25 @@ const TEXT = {
   en: {
     and: " and ",
     date: (d, m, y) => `${MONTHS_EN[m] || m} ${d}, ${y}`,
-    title: "SURETYSHIP FOR A LEASE",
-    undersigned: "I, the undersigned,", role: "(surety)",
+    title: "LEASE GUARANTEE (SURETYSHIP)",
+    undersigned: "I, the undersigned,", role: "(guarantor)",
     dob: "DATE OF BIRTH:", address: "ADDRESS:", phoneRes: "TELEPHONE Home:", phoneCell: "Cell:",
     employer: "EMPLOYER:", leaseDate: "LEASE SIGNED ON:",
     guarantee: "Guarantee, solidarily with the lessee(s):", dwelling: "Dwelling: ",
     bullets: (rent) => [
       "the performance of all the obligations set out in the lease and its renewals, for a maximum period of five (5) years;",
       "more particularly, but without limitation, the payment of rent up to a maximum of $" + rent + " per month, and any other claim relating to the lease and its renewals;",
-      "the waiver of the benefits of division and discussion, this suretyship making the lease and its renewals my personal affair.",
+      "the waiver of the benefits of division and discussion, this guarantee making the lease and its renewals my personal affair.",
     ],
     liable: "I hereby become jointly and solidarily liable with the lessee(s) for the performance of the obligations of the lease.",
     read: "I acknowledge having read the lease, its annexes and the by-laws of the immovable, if any.",
     // Charter of the French language, s. 55: French version first, then an express choice.
     choice: [
-      "I confirm that I was given the French version of this suretyship before signing, and that it is my express wish to be bound only by this English version.",
+      "I confirm that I was given the French version of this guarantee before signing, and that it is my express wish to be bound only by this English version.",
       "Je confirme avoir re\u00e7u la version fran\u00e7aise du pr\u00e9sent cautionnement avant de signer et vouloir express\u00e9ment \u00eatre li\u00e9(e) seulement par sa version anglaise.",
     ],
-    initials: "Surety's initials / Initiales de la caution :",
-    signDate: "Date:", signSurety: "SIGNATURE OF THE SURETY:", signLessor: "SIGNATURE OF THE LESSOR:",
+    initials: "Guarantor's initials / Initiales de la caution :",
+    signDate: "Date:", signSurety: "SIGNATURE OF THE GUARANTOR:", signLessor: "SIGNATURE OF THE LESSOR:",
   },
 };
 
