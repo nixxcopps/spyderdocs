@@ -43,13 +43,13 @@ const ICON_PATHS = {
 };
 const icon = name => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${ICON_PATHS[name] || ""}</svg>`;
 
-// "Before you start" guides under the page header. Legal points: C.c.Q. art. 1942 (when to
+// Guides under the page header: the first point always shows, the rest open on a click. Legal points: C.c.Q. art. 1942 (when to
 // give the notice) and the TAL's instructions (one notice per tenant, signature, proof).
 const NOTICE_TIMING = "For a lease of 12 months or more, give the notice 3 to 6 months before the lease ends. For a shorter lease, 1 to 2 months before.";
 const NOTICE_PROOF = "Send it by registered mail, or hand it over and have the tenant sign the receipt line. Keep a copy and the proof.";
 const PAGE_GUIDES = {
   "/single": [
-    ["One notice per tenant", "If two people are on the lease, make a separate notice for each of them. Don&rsquo;t put both names on one."],
+    ["One notice per tenant", "Two people on the lease means two notices."],
     ["Send it on time", `${NOTICE_TIMING} Enter the last day of the current lease as the renewal date.`],
     ["Rent before the TAL", "If the TAL is still deciding the current rent, check Pending TAL and enter only the increase percent."],
     ["Sign it", "Add a signature image, or sign by hand. Without an image, <code>[Signature]</code> is printed in its place."],
@@ -57,7 +57,7 @@ const PAGE_GUIDES = {
     ["Keep proof", NOTICE_PROOF],
   ],
   "/batch": [
-    ["One row per tenant", "If two people are on the lease, give each of them their own row, with the same address. Don&rsquo;t put both names in one row."],
+    ["One row per tenant", "Two people on the lease means two rows."],
     ["Send them on time", NOTICE_TIMING],
     ["Rent before the TAL", "If the TAL is still deciding a tenant&rsquo;s current rent, put Yes under Pending TAL Rent Fixation and fill in the increase percent."],
     ["Sign them", "One signature image goes on every notice. Without it, <code>[Signature]</code> is printed and each notice must be signed by hand."],
@@ -65,7 +65,7 @@ const PAGE_GUIDES = {
     ["Keep proof", NOTICE_PROOF.replace("Send it", "Send each one")],
   ],
 };
-const pageGuide = items => `<section class="guide" aria-labelledby="guide-h"><h2 id="guide-h">Before you start</h2><dl>${items.map(([t, d]) => `<div><dt>${t}</dt><dd>${d}</dd></div>`).join("")}</dl></section>`;
+const pageGuide = ([[lead, text], ...rest]) => `<details class="guide"><summary><span><b>${lead}.</b> ${text}</span><span class="more">Full guide</span></summary><dl>${rest.map(([t, d]) => `<div><dt>${t}</dt><dd>${d}</dd></div>`).join("")}</dl></details>`;
 
 // Page headers for tool pages whose bodies start straight with a form.
 const PAGE_HEADS = {

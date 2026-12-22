@@ -58,11 +58,15 @@ svg.i{width:18px;height:18px;flex-shrink:0;stroke:currentColor;fill:none;stroke-
 .page-head h1,.db-body > h2{margin:0 0 .25rem;font-family:var(--serif);font-size:1.85rem;font-weight:700;letter-spacing:-.01em;line-height:1.2;color:var(--ink)}
 .page-head p,.db-body > .sub{margin:0 0 1.75rem;color:var(--muted);font-size:.92rem}
 .page-head p{margin:0}
-.guide{margin-top:1.1rem;padding:1.1rem 1.25rem 1.2rem;background:var(--card);border:1px solid var(--line);border-radius:var(--r)}
-.guide h2{margin:0 0 .75rem;font-size:.95rem;font-weight:700}
-.guide dl{display:grid;grid-template-columns:1fr 1fr;gap:.85rem 1.75rem;margin:0}
-.guide dt{font-size:.85rem;font-weight:600}
-.guide dd{margin:.1rem 0 0;font-size:.85rem;color:var(--muted)}
+.guide{margin-top:.9rem;background:var(--card);border:1px solid var(--line);border-radius:var(--r);font-size:.85rem}
+.guide summary{display:flex;align-items:center;justify-content:space-between;gap:1rem;padding:.6rem 1rem;cursor:pointer;list-style:none}
+.guide summary::-webkit-details-marker{display:none}
+.guide .more{flex-shrink:0;color:var(--red);font-weight:600}
+.guide .more::after{content:"";display:inline-block;width:.4rem;height:.4rem;margin:0 .15rem .15rem .5rem;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(45deg)}
+.guide[open] .more::after{margin-bottom:-.05rem;transform:rotate(225deg)}
+.guide dl{display:grid;grid-template-columns:1fr 1fr;gap:.75rem 1.75rem;margin:0;padding:.8rem 1rem 1rem;border-top:1px solid var(--line)}
+.guide dt{font-weight:600}
+.guide dd{margin:.1rem 0 0;color:var(--muted)}
 @media(max-width:720px){.guide dl{grid-template-columns:1fr}}
 .db-body > .sub a{color:var(--red);font-weight:600;text-decoration:none}
 
