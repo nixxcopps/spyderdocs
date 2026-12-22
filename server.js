@@ -578,7 +578,7 @@ app.get("/batch", (req, res) => {
       <form id="genForm" action="/generate" method="post" enctype="multipart/form-data">
         <div class="senderhead">
           <span class="eyebrow">Sender details</span>
-          <h2>Who is sending the notices? <span class="aside">(Applied to every notice in the batch &mdash; no sender columns needed in the data sheet)</span></h2>
+          <h2>Who is sending the notices? <span class="aside">(used on every notice)</span></h2>
         </div>
 
         <div class="field">
@@ -634,7 +634,7 @@ app.get("/batch", (req, res) => {
 
         <hr class="divider">
 
-        <div class="callout"><strong>Required:</strong> <a href="/sample">Download the sample data sheet</a> &mdash; <code>sample_data_template-2.xlsx</code> shows the columns, ready to fill in and upload.</div>
+        <div class="callout"><strong>Required:</strong> <span><a href="/sample">Download the sample data sheet</a> &mdash; <code>sample_data_template-2.xlsx</code> shows the columns, ready to fill in and upload.</span></div>
 
         <div class="field">
           <label class="lbl" for="dataFile">Data Sheet Upload <span class="opt">(.xlsx &mdash; one row per tenant)</span></label>
