@@ -43,6 +43,30 @@ const ICON_PATHS = {
 };
 const icon = name => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${ICON_PATHS[name] || ""}</svg>`;
 
+// "Before you start" guides under the page header. Legal points: C.c.Q. art. 1942 (when to
+// give the notice) and the TAL's instructions (one notice per tenant, signature, proof).
+const NOTICE_TIMING = "For a lease of 12 months or more, give the notice 3 to 6 months before the lease ends. For a shorter lease, 1 to 2 months before.";
+const NOTICE_PROOF = "Send it by registered mail, or hand it over and have the tenant sign the receipt line. Keep a copy and the proof.";
+const PAGE_GUIDES = {
+  "/single": [
+    ["One notice per tenant", "If two people are on the lease, make a separate notice for each of them. Don&rsquo;t put both names on one."],
+    ["Send it on time", `${NOTICE_TIMING} Enter the last day of the current lease as the renewal date.`],
+    ["Rent before the TAL", "If the TAL is still deciding the current rent, check Pending TAL and enter only the increase percent."],
+    ["Sign it", "Add a signature image, or sign by hand. Without an image, <code>[Signature]</code> is printed in its place."],
+    ["Check, then save", "You&rsquo;ll see a list of anything missing or late before the notice is made. Save the file, as it can&rsquo;t be downloaded again from History."],
+    ["Keep proof", NOTICE_PROOF],
+  ],
+  "/batch": [
+    ["One row per tenant", "If two people are on the lease, give each of them their own row, with the same address. Don&rsquo;t put both names in one row."],
+    ["Send them on time", NOTICE_TIMING],
+    ["Rent before the TAL", "If the TAL is still deciding a tenant&rsquo;s current rent, put Yes under Pending TAL Rent Fixation and fill in the increase percent."],
+    ["Sign them", "One signature image goes on every notice. Without it, <code>[Signature]</code> is printed and each notice must be signed by hand."],
+    ["Check, then save", "You&rsquo;ll see a list of anything missing or late before the notices are made. Save the zip file, as it can&rsquo;t be downloaded again from History."],
+    ["Keep proof", NOTICE_PROOF.replace("Send it", "Send each one")],
+  ],
+};
+const pageGuide = items => `<section class="guide" aria-labelledby="guide-h"><h2 id="guide-h">Before you start</h2><dl>${items.map(([t, d]) => `<div><dt>${t}</dt><dd>${d}</dd></div>`).join("")}</dl></section>`;
+
 // Page headers for tool pages whose bodies start straight with a form.
 const PAGE_HEADS = {
   "/single": ["Renewal notices", "Prepare one renewal notice at a time and download it as Word or PDF."],
@@ -61,7 +85,7 @@ function layout(user, pageTitle, activeNav, bodyContent) {
   ).join("");
   const grp = label => `<div class="grp">${label}</div>`;
   const head = PAGE_HEADS[activeNav]
-    ? `<div class="page-head"><span class="eyebrow">${PAGE_HEADS[activeNav][0]}</span><h1>${pageTitle}</h1><p>${PAGE_HEADS[activeNav][1]}</p></div>`
+    ? `<div class="page-head"><span class="eyebrow">${PAGE_HEADS[activeNav][0]}</span><h1>${pageTitle}</h1><p>${PAGE_HEADS[activeNav][1]}</p>${PAGE_GUIDES[activeNav] ? pageGuide(PAGE_GUIDES[activeNav]) : ""}</div>`
     : "";
   const crumbs = activeNav === "/"
     ? `<b>Dashboard</b>`
@@ -73,7 +97,7 @@ function layout(user, pageTitle, activeNav, bodyContent) {
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Playfair+Display:wght@600;700&display=swap" rel="stylesheet">
 <link rel="icon" type="image/png" sizes="32x32" href="/favicon-spyder-32.png">
 <link rel="icon" type="image/png" sizes="16x16" href="/favicon-spyder-16.png">
-<link rel="stylesheet" href="/static/style.css?v=10">
+<link rel="stylesheet" href="/static/style.css?v=11">
 <style>
 .repair-head{display:grid;grid-template-columns:1fr 100px 100px 70px 110px 30px;gap:0.5rem;margin:0.5rem 0;font-size:0.72rem;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:0.05em}
 .repair-row{display:grid;grid-template-columns:1fr 100px 100px 70px 110px 30px;gap:0.5rem;align-items:center;margin-bottom:0.5rem}
@@ -211,7 +235,7 @@ function loginPage(hasError) {
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&family=Playfair+Display:wght@600;700&display=swap" rel="stylesheet">
 <link rel="icon" type="image/png" sizes="32x32" href="/favicon-spyder-32.png">
 <link rel="icon" type="image/png" sizes="16x16" href="/favicon-spyder-16.png">
-<link rel="stylesheet" href="/static/style.css?v=10">
+<link rel="stylesheet" href="/static/style.css?v=11">
 <style>
   body { min-height: 100vh; background: radial-gradient(1200px 600px at 15% -10%, #efe7da 0%, transparent 60%), radial-gradient(900px 500px at 110% 110%, #f2dedb 0%, transparent 55%), var(--bg); display: flex; align-items: center; justify-content: center; padding: 1rem; }
   .card { max-width: 400px; width: 100%; box-shadow: var(--shadow-lg); padding: 2.4rem 2.4rem 2rem; border-radius: 20px; }
