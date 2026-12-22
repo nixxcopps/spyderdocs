@@ -13,7 +13,7 @@ const { generateRows, readRows, checkRows, TEMPLATE_NAME, sanitizeFilename } = r
 const usage = require("./usage");
 const users = require("./users");
 const adminRouter = require("./admin");
-const { buildProcuration } = require("./procuration");
+const { buildProcuration, isRealDate } = require("./procuration");
 const { calculate, InputError, BASE_PCT, BASE_PCT_PERIOD } = require("./fixation");
 const { buildSummary } = require("./fixation-pdf");
 const { buildCautionnement } = require("./cautionnement");
@@ -73,7 +73,7 @@ const PAGE_GUIDES = {
   ],
   "/procuration": [
     ["Valid until the case ends", "The company can also revoke it in writing."],
-    ["Fill in the date", "A blank day or month prints an incomplete date in the document."],
+    ["Signing date", "Enter the day it will be signed. The date is required, as it is printed in the document."],
     ["Fields left blank", "The document falls back on Soci&eacute;t&eacute; Immobili&egrave;re Latella Enr., Carmine Latella and Nicola Coppola. Fill them in for any other company."],
     ["Two signatures", "The company&rsquo;s signatory signs first, then the representative signs to accept the mandate."],
     ["Fixed wording", "The text says the signatory is the company&rsquo;s president and that it is signed in Montr&eacute;al. Use the Word version to change either."],
@@ -1227,11 +1227,11 @@ app.get("/procuration", (req, res) => {
       <div class="grid3">
         <div class="field">
           <label class="lbl" for="day">Signing date &mdash; day</label>
-          <input type="number" min="1" max="31" id="day" name="day" placeholder="e.g. 15">
+          <input type="number" min="1" max="31" id="day" name="day" required placeholder="e.g. 15">
         </div>
         <div class="field">
           <label class="lbl" for="month">Month</label>
-          <select id="month" name="month">
+          <select id="month" name="month" required>
             <option value="">&mdash; month &mdash;</option>
             <option>janvier</option><option>f&eacute;vrier</option><option>mars</option>
             <option>avril</option><option>mai</option><option>juin</option>
@@ -1241,7 +1241,7 @@ app.get("/procuration", (req, res) => {
         </div>
         <div class="field">
           <label class="lbl" for="year">Year</label>
-          <input type="number" min="2000" max="2100" id="year" name="year" placeholder="e.g. 2026">
+          <input type="number" min="2000" max="2100" id="year" name="year" required value="${new Date().getFullYear()}">
         </div>
       </div>
       <div class="btnrow">
@@ -1260,6 +1260,7 @@ app.get("/procuration", (req, res) => {
     var status = document.getElementById("status");
     function setBusy(b) { btnDocx.disabled = b; btnPdf.disabled = b; }
     function startGenerate(fmt) {
+      if (!form.reportValidity()) return;
       document.getElementById("fmt").value = fmt;
       status.textContent = fmt === "pdf" ? "Generating PDF\\u2026 this can take a minute." : "Generating Word document\\u2026";
       status.className = "show busy";
@@ -1336,6 +1337,10 @@ app.post(
         return res.status(400).send("Tenant name is required.");
       }
       const params = procurationParams(req.body);
+      if (!Number(req.body?.year) || !isRealDate(params.day, params.month, params.year)) {
+        cleanup(workDir);
+        return res.status(400).send("Enter a valid signing date.");
+      }
       const doc = buildProcuration(params);
       const today = new Date();
       const ymd = today.toISOString().slice(0, 10);
