@@ -97,7 +97,7 @@ function layout(user, pageTitle, activeNav, bodyContent) {
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Playfair+Display:wght@600;700&display=swap" rel="stylesheet">
 <link rel="icon" type="image/png" sizes="32x32" href="/favicon-spyder-32.png">
 <link rel="icon" type="image/png" sizes="16x16" href="/favicon-spyder-16.png">
-<link rel="stylesheet" href="/static/style.css?v=11">
+<link rel="stylesheet" href="/static/style.css?v=12">
 <style>
 .repair-head{display:grid;grid-template-columns:1fr 100px 100px 70px 110px 30px;gap:0.5rem;margin:0.5rem 0;font-size:0.72rem;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:0.05em}
 .repair-row{display:grid;grid-template-columns:1fr 100px 100px 70px 110px 30px;gap:0.5rem;align-items:center;margin-bottom:0.5rem}
@@ -235,7 +235,7 @@ function loginPage(hasError) {
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&family=Playfair+Display:wght@600;700&display=swap" rel="stylesheet">
 <link rel="icon" type="image/png" sizes="32x32" href="/favicon-spyder-32.png">
 <link rel="icon" type="image/png" sizes="16x16" href="/favicon-spyder-16.png">
-<link rel="stylesheet" href="/static/style.css?v=11">
+<link rel="stylesheet" href="/static/style.css?v=12">
 <style>
   body { min-height: 100vh; background: radial-gradient(1200px 600px at 15% -10%, #efe7da 0%, transparent 60%), radial-gradient(900px 500px at 110% 110%, #f2dedb 0%, transparent 55%), var(--bg); display: flex; align-items: center; justify-content: center; padding: 1rem; }
   .card { max-width: 400px; width: 100%; box-shadow: var(--shadow-lg); padding: 2.4rem 2.4rem 2rem; border-radius: 20px; }
@@ -854,16 +854,18 @@ app.get("/single", (req, res) => {
           <input type="date" id="leaseEnd" name="leaseEnd" required>
           <div class="hint" id="termStartNote">New term starts automatically the day after.</div>
         </div>
-        <div class="grid2">
-          <div class="field">
-            <label class="lbl" for="pendingTal">Pending TAL</label>
-            <label class="chk" style="margin-top:0.3rem;"><input type="checkbox" id="pendingTal" name="pendingTal" value="Yes"><span class="box"></span>Unresolved Prior Renewal</label>
-            <div class="hint" style="margin-top:0.5rem;color:var(--red-600);">If checked, enter only the increase percent. If not, enter both rents and the increase is calculated.</div>
+        <div class="subbox">
+          <div class="grid2">
+            <div class="field">
+              <label class="lbl" for="pendingTal">Pending TAL</label>
+              <label class="chk" style="margin-top:0.3rem;"><input type="checkbox" id="pendingTal" name="pendingTal" value="Yes"><span class="box"></span>Unresolved Prior Renewal</label>
+            </div>
+            <div class="field">
+              <label class="lbl" for="increasePercent">Increase percent</label>
+              <input type="number" step="any" min="0" id="increasePercent" name="increasePercent" placeholder="e.g. 3.5">
+            </div>
           </div>
-          <div class="field">
-            <label class="lbl" for="increasePercent">Increase percent</label>
-            <input type="number" step="any" min="0" id="increasePercent" name="increasePercent" placeholder="e.g. 3.5">
-          </div>
+          <div class="hint">If checked, enter only the increase percent. If not, enter both rents and the increase is calculated.</div>
         </div>
         <div class="grid3">
           <div class="field">
