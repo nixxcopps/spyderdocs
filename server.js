@@ -97,7 +97,7 @@ function layout(user, pageTitle, activeNav, bodyContent) {
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Playfair+Display:wght@600;700&display=swap" rel="stylesheet">
 <link rel="icon" type="image/png" sizes="32x32" href="/favicon-spyder-32.png">
 <link rel="icon" type="image/png" sizes="16x16" href="/favicon-spyder-16.png">
-<link rel="stylesheet" href="/static/style.css?v=12">
+<link rel="stylesheet" href="/static/style.css?v=13">
 <style>
 .repair-head{display:grid;grid-template-columns:1fr 100px 100px 70px 110px 30px;gap:0.5rem;margin:0.5rem 0;font-size:0.72rem;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:0.05em}
 .repair-row{display:grid;grid-template-columns:1fr 100px 100px 70px 110px 30px;gap:0.5rem;align-items:center;margin-bottom:0.5rem}
@@ -235,7 +235,7 @@ function loginPage(hasError) {
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&family=Playfair+Display:wght@600;700&display=swap" rel="stylesheet">
 <link rel="icon" type="image/png" sizes="32x32" href="/favicon-spyder-32.png">
 <link rel="icon" type="image/png" sizes="16x16" href="/favicon-spyder-16.png">
-<link rel="stylesheet" href="/static/style.css?v=12">
+<link rel="stylesheet" href="/static/style.css?v=13">
 <style>
   body { min-height: 100vh; background: radial-gradient(1200px 600px at 15% -10%, #efe7da 0%, transparent 60%), radial-gradient(900px 500px at 110% 110%, #f2dedb 0%, transparent 55%), var(--bg); display: flex; align-items: center; justify-content: center; padding: 1rem; }
   .card { max-width: 400px; width: 100%; box-shadow: var(--shadow-lg); padding: 2.4rem 2.4rem 2rem; border-radius: 20px; }
@@ -805,24 +805,26 @@ app.get("/single", (req, res) => {
       <input type="hidden" id="fmt" name="fmt" value="docx">
 
       <div class="card">
-        <div class="senderhead">
-          <span class="eyebrow">Notice details</span>
-          <h2>Who is the notice for?</h2>
-        </div>
-        <div class="grid2">
-          <div class="field">
+        <div class="senderhead split">
+          <div>
+            <span class="eyebrow">Notice details</span>
+            <h2>Who is the notice for?</h2>
+          </div>
+          <div>
             <label class="lbl" for="langFr">Language</label>
-            <label class="chk" style="margin-top:0.3rem;"><input type="checkbox" id="langFr" name="language" value="FR" checked><span class="box"></span>Français</label>
-            <label class="chk" style="margin-top:0.3rem;"><input type="checkbox" id="langEn" name="language" value="EN"><span class="box"></span>English</label>
+            <label class="chk"><input type="checkbox" id="langFr" name="language" value="FR" checked>Français</label>
+            <label class="chk"><input type="checkbox" id="langEn" name="language" value="EN">English</label>
+          </div>
+        </div>
+        <div class="grid3">
+          <div class="field span2">
+            <label class="lbl" for="tenantName">Tenant name</label>
+            <input type="text" id="tenantName" name="tenantName" required placeholder="e.g. Jean Locataire">
           </div>
           <div class="field">
             <label class="lbl" for="noticeDate">Notice date</label>
             <input type="date" id="noticeDate" name="noticeDate" required>
           </div>
-        </div>
-        <div class="field">
-          <label class="lbl" for="tenantName">Tenant name</label>
-          <input type="text" id="tenantName" name="tenantName" required placeholder="e.g. Jean Locataire">
         </div>
         <div class="grid3">
           <div class="field">
