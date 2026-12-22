@@ -98,6 +98,8 @@ input[type=checkbox],input[type=radio]{width:auto}
 #status.show{display:block}
 #status.ok{background:var(--ok-50);color:var(--ok);border-color:#cfe5cc}
 #status.err{background:var(--red-50);color:#8f2a27;border-color:var(--red-100)}
+#status.warn{background:var(--warn-50);color:var(--ink-2);border-color:#f0e0c0}
+#status ul{margin:.5rem 0 .8rem;padding-left:1.2rem;line-height:1.5}
 #status.busy{background:var(--warn-50);color:var(--warn);border-color:#f0e0c0}
 
 /* File upload + checkbox + senderhead */

@@ -9,12 +9,12 @@ const { promisify } = require("util");
 const express = require("express");
 const multer = require("multer");
 const archiver = require("archiver");
-const { generateNotices, generateRows, TEMPLATE_NAME, sanitizeFilename } = require("./lib");
+const { generateRows, readRows, checkRows, TEMPLATE_NAME, sanitizeFilename } = require("./lib");
 const usage = require("./usage");
 const users = require("./users");
 const adminRouter = require("./admin");
 const { buildProcuration } = require("./procuration");
-const { calculate } = require("./fixation");
+const { calculate, InputError, BASE_PCT, BASE_PCT_PERIOD } = require("./fixation");
 const { buildSummary } = require("./fixation-pdf");
 const { buildCautionnement } = require("./cautionnement");
 const { Packer } = require("docx");
@@ -47,7 +47,7 @@ const icon = name => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${IC
 const PAGE_HEADS = {
   "/single": ["Renewal notices", "Prepare one renewal notice at a time and download it as Word or PDF."],
   "/batch": ["Renewal notices", "Upload an Excel data sheet and generate a notice for every tenant in it."],
-  "/fixation": ["Tools", "Work out the TAL-004 per-unit adjustment from IPC, taxes, insurance and major repairs."],
+  "/fixation": ["Tools", "Work out the TAL-004 per-unit adjustment from base rate, taxes, insurance and major repairs."],
   "/procuration": ["Tools", "Mandate authorizing a representative to act for the company before the TAL."],
   "/cautionnement": ["Tools", "Lease guarantee (cautionnement de bail) for a guarantor."],
 };
@@ -73,10 +73,10 @@ function layout(user, pageTitle, activeNav, bodyContent) {
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Playfair+Display:wght@600;700&display=swap" rel="stylesheet">
 <link rel="icon" type="image/png" sizes="32x32" href="/favicon-spyder-32.png">
 <link rel="icon" type="image/png" sizes="16x16" href="/favicon-spyder-16.png">
-<link rel="stylesheet" href="/static/style.css?v=9">
+<link rel="stylesheet" href="/static/style.css?v=10">
 <style>
-.repair-head{display:grid;grid-template-columns:1fr 100px 100px 80px 30px;gap:0.5rem;margin:0.5rem 0;font-size:0.72rem;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:0.05em}
-.repair-row{display:grid;grid-template-columns:1fr 100px 100px 80px 30px;gap:0.5rem;align-items:center;margin-bottom:0.5rem}
+.repair-head{display:grid;grid-template-columns:1fr 100px 100px 70px 110px 30px;gap:0.5rem;margin:0.5rem 0;font-size:0.72rem;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:0.05em}
+.repair-row{display:grid;grid-template-columns:1fr 100px 100px 70px 110px 30px;gap:0.5rem;align-items:center;margin-bottom:0.5rem}
 .repair-row .field{margin:0}
 </style></head><body><nav class="db-side" aria-label="Main">
   <a class="db-logo" href="/"><img class="mk" src="/static/logo.png" alt="Gestion Spyder logo"><span class="wm">Spyder<em>Docs</em><span class="sub2">Gestion Spyder</span></span></a>
@@ -211,7 +211,7 @@ function loginPage(hasError) {
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&family=Playfair+Display:wght@600;700&display=swap" rel="stylesheet">
 <link rel="icon" type="image/png" sizes="32x32" href="/favicon-spyder-32.png">
 <link rel="icon" type="image/png" sizes="16x16" href="/favicon-spyder-16.png">
-<link rel="stylesheet" href="/static/style.css?v=9">
+<link rel="stylesheet" href="/static/style.css?v=10">
 <style>
   body { min-height: 100vh; background: radial-gradient(1200px 600px at 15% -10%, #efe7da 0%, transparent 60%), radial-gradient(900px 500px at 110% 110%, #f2dedb 0%, transparent 55%), var(--bg); display: flex; align-items: center; justify-content: center; padding: 1rem; }
   .card { max-width: 400px; width: 100%; box-shadow: var(--shadow-lg); padding: 2.4rem 2.4rem 2rem; border-radius: 20px; }
@@ -369,6 +369,12 @@ app.use("/admin", adminRouter({
   currentUser: (req) => verifySession(readCookie(req)),
 }));
 // ── Regenerate (re-download) ──
+// Procurations made before every field was stored can't be rebuilt: the mandataire and
+// date are missing. Those entries lack "honorific", which is now always saved.
+function canRedownload(event) {
+  if (!event._params) return false;
+  return event.type === "cautionnement" || (event.type === "procuration" && "honorific" in event._params);
+}
 app.post("/regenerate", express.json(), async (req, res) => {
   const id = String(req.body?.id || "").trim();
   if (!id) return res.status(400).send("Missing event id.");
@@ -408,13 +414,8 @@ app.post("/regenerate", express.json(), async (req, res) => {
       });
       base = `Cautionnement_${(params.tenant || "regenerated").replace(/\W/g, "_")}`;
     } else if (event.type === "procuration") {
-      doc = buildProcuration({
-        tenant: params.tenant || "",
-        tenant2: params.tenant2 || "",
-        dossier: params.dossier || "",
-        company: params.company || "",
-        signatory: params.signatory || "",
-      });
+      if (!canRedownload(event)) return res.status(410).send("This older entry doesn't have every detail of the original. Create the procuration again instead.");
+      doc = buildProcuration(params);
       base = `Procuration_${(params.tenant || "regenerated").replace(/\W/g, "_")}`;
     } else {
       return res.status(400).send("Cannot regenerate " + event.type + " documents.");
@@ -426,28 +427,8 @@ app.post("/regenerate", express.json(), async (req, res) => {
     const fpath = path.join(outDir, base + ".docx");
     fs.writeFileSync(fpath, await Packer.toBuffer(doc));
     
-    const { deliverSingle } = require("./lib");
-    // Need to copy the deliver-single logic since it accesses res
-    if (fmt === "pdf") {
-      const libreArgs = ["--headless", "--convert-to", "pdf", "--outdir", outDir, fpath];
-      try { require("child_process").execFileSync("libreoffice", libreArgs, { timeout: 30000 }); } catch(e) {}
-      const pdfPath = path.join(outDir, base + ".pdf");
-      if (fs.existsSync(pdfPath)) {
-        const stat = fs.statSync(pdfPath);
-        const fn = base + ".pdf";
-        res.set("Content-Disposition", `attachment; filename="${fn}"`);
-        res.set("Content-Type", "application/pdf");
-        res.set("Content-Length", stat.size);
-        fs.createReadStream(pdfPath).pipe(res).on("finish", () => fs.rmSync(workDir, { recursive: true, force: true }));
-        return;
-      }
-    }
-    const stat = fs.statSync(fpath);
-    const fn = base + ".docx";
-    res.set("Content-Disposition", `attachment; filename="${fn}"`);
-    res.set("Content-Type", "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
-    res.set("Content-Length", stat.size);
-    fs.createReadStream(fpath).pipe(res).on("finish", () => fs.rmSync(workDir, { recursive: true, force: true }));
+    cleanupAfter(res, workDir);
+    await deliverSingle(res, [fpath], outDir, fmt, 1, []);
   } catch (err) {
     console.error("Regenerate error:", err);
     if (!res.headersSent) res.status(500).send("Regeneration failed: " + err.message);
@@ -484,11 +465,12 @@ app.get("/history", (req, res) => {
     if (e.tenant) detail.push(esc(e.tenant));
     if (e.pendingTal) detail.push("TAL");
     const ts = fmtTime(e.ts);
-    const canRedownload = e._params && ["cautionnement", "procuration"].includes(e.type);
     let dlBtn = "";
-    if (canRedownload) {
+    if (canRedownload(e)) {
       const label = e.format === "pdf" ? "&#8595; PDF" : "&#8595; Word";
       dlBtn = '<button class="dlbtn" data-id="' + esc(e._id) + '" data-fmt="' + esc(e.format || "docx") + '" onclick="redownload(this)">' + label + "</button>";
+    } else if (e.type === "procuration") {
+      dlBtn = '<a class="hint" href="/procuration" title="This older entry was saved without the mandataire and date">Create again</a>';
     }
     rows += '<tr><td class="mono">' + esc(ts) + '</td><td>' + esc(e.user || "?") + '</td><td><span class="tag ' + tl.cls + '">' + tl.text + '</span></td><td>' + detail.join(" &middot; ") + '</td><td style="text-align:right">' + dlBtn + "</td></tr>";
   }
@@ -506,7 +488,32 @@ app.get("/history", (req, res) => {
     + filterForm
     + tableHeader
     + rows
-    + tableFooter;
+    + tableFooter
+    + `<div id="status" role="status"></div>
+<script>
+function redownload(btn) {
+  var status = document.getElementById("status");
+  btn.disabled = true;
+  status.className = "";
+  fetch("/regenerate", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: btn.dataset.id, fmt: btn.dataset.fmt }) })
+    .then(function (res) {
+      if (res.redirected) { window.location.href = "/login"; throw new Error("Session expired."); }
+      if (!res.ok) return res.text().then(function (t) { throw new Error(t); });
+      var m = (res.headers.get("Content-Disposition") || "").match(/filename="?([^";]+)"?/i);
+      return res.blob().then(function (blob) {
+        var a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = m ? m[1] : "document." + btn.dataset.fmt;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(function () { URL.revokeObjectURL(a.href); }, 2000);
+      });
+    })
+    .catch(function (err) { status.textContent = "Download failed: " + err.message; status.className = "show err"; status.scrollIntoView({ block: "nearest" }); })
+    .then(function () { btn.disabled = false; });
+}
+</script>`;
 
   res.type("html").send(layout(user, "Generation History", "/history", body));
 });
@@ -521,7 +528,7 @@ app.get("/", (req, res) => {
       { icon: "history", title: "Generation history", desc: "Look up and re-download past procurations and guarantees.", url: "/history" },
     ]],
     ["Tools", [
-      { icon: "calc", title: "Rent fixation 2027", desc: "Calculate the TAL-004 per-unit adjustment &mdash; IPC, taxes, insurance and major repairs.", url: "/fixation" },
+      { icon: "calc", title: "Rent fixation 2027", desc: "Calculate the TAL-004 per-unit adjustment &mdash; base rate, taxes, insurance and major repairs.", url: "/fixation" },
       { icon: "scale", title: "Procuration", desc: "Mandate to represent the company before the TAL.", url: "/procuration" },
       { icon: "shield", title: "Cautionnement", desc: "Lease guarantee (cautionnement de bail) for a guarantor.", url: "/cautionnement" },
     ]],
@@ -628,7 +635,7 @@ app.get("/batch", (req, res) => {
         <div class="body">
           Columns: <code>Language</code>, <code>Pending TAL Rent Fixation</code>, <code>Increase Percent (only if Pending TAL = Yes)</code>, <code>Notice Date</code>, <code>Tenant Name</code>, <code>Unit Number</code>, <code>Address Number</code>, <code>Street Name</code>, <code>City</code>, <code>Province</code>, <code>Postal Code</code>, <code>Current Lease End Date</code>, <code>Current Rent</code>, <code>New Rent</code>, <code>New Term Start</code>, <code>New Term End</code>, <code>Term Length (months)</code>.
           <br><br>
-          Increase amount and percent are calculated automatically from Current / New Rent. Set <code>Pending TAL Rent Fixation</code> to <code>Yes</code> to use the Tribunal-pending wording. Any blank or placeholder field renders as a bracketed tag in the output, so a partially filled sheet still produces a readable draft. Sender details (company, address, name, title, phone, email) and the signature are filled in above and applied to every notice.
+          Increase amount and percent are calculated automatically from Current / New Rent. Set <code>Pending TAL Rent Fixation</code> to <code>Yes</code> to use the Tribunal-pending wording. You get a list of blanks and dates outside the legal notice period before anything is generated. If you continue, blanks print as bracketed tags such as <code>[New Rent]</code>. Sender details (company, address, name, title, phone, email) and the signature are filled in above and applied to every notice.
         </div>
       </details>
     </div>
@@ -683,9 +690,22 @@ app.get("/batch", (req, res) => {
       sigName.classList.add("empty");
     }
 
+    var confirmed = false;
     function startGenerate(fmt) {
+      confirmed = false;
       document.getElementById("fmt").value = fmt;
       form.requestSubmit();
+    }
+    function showIssues(issues) {
+      status.className = "show warn";
+      status.innerHTML = '<strong>Check before sending. Nothing has been generated yet.</strong><ul></ul><button type="button" class="dlbtn">Generate anyway</button>';
+      issues.forEach(function (text) {
+        var li = document.createElement("li");
+        li.textContent = text;
+        status.querySelector("ul").appendChild(li);
+      });
+      status.querySelector("button").addEventListener("click", function () { confirmed = true; form.requestSubmit(); });
+      status.scrollIntoView({ block: "nearest", behavior: "smooth" });
     }
     btnDocx.addEventListener("click", function () { startGenerate("docx"); });
     btnPdf.addEventListener("click", function () { startGenerate("pdf"); });
@@ -699,8 +719,12 @@ app.get("/batch", (req, res) => {
       status.className = "show busy";
       setBusy(true);
 
-      fetch("/generate", { method: "POST", body: new FormData(form) })
+      var data = new FormData(form);
+      if (confirmed) data.append("confirmed", "1");
+      confirmed = false;
+      fetch("/generate", { method: "POST", body: data })
         .then(function (res) {
+          if (res.status === 409) return res.json().then(function (r) { throw { issues: r.issues }; });
           if (res.status === 401) {
             window.location.href = "/login";
             throw { status: 401, text: "Session expired" };
@@ -737,6 +761,7 @@ app.get("/batch", (req, res) => {
           setBusy(false);
         })
         .catch(function (err) {
+          if (err && err.issues) { setBusy(false); showIssues(err.issues); return; }
           // Keep the selected files so the user can fix the sheet and retry.
           var detail = err && err.text ? " (" + err.status + ") " + err.text : " " + err;
           status.textContent = "Generation failed" + detail;
@@ -911,6 +936,7 @@ app.get("/single", (req, res) => {
   </div>
 
 <script>
+  function fmtPhone(el){var v=el.value.replace(/\\D/g,"");if(v.length===10){el.value="("+v.slice(0,3)+") "+v.slice(3,6)+"-"+v.slice(6)}}
   function fmtPC(el){var v=el.value.replace(/[^a-zA-Z0-9]/g,"").toUpperCase();if(v.length===6){el.value=v.slice(0,3)+" "+v.slice(3)}}
 (function () {
     var form = document.getElementById("singleForm");
@@ -1002,9 +1028,22 @@ app.get("/single", (req, res) => {
       }
     });
 
+    var confirmed = false;
     function startGenerate(fmt) {
+      confirmed = false;
       document.getElementById("fmt").value = fmt;
       form.requestSubmit();
+    }
+    function showIssues(issues) {
+      status.className = "show warn";
+      status.innerHTML = '<strong>Check before sending. Nothing has been generated yet.</strong><ul></ul><button type="button" class="dlbtn">Generate anyway</button>';
+      issues.forEach(function (text) {
+        var li = document.createElement("li");
+        li.textContent = text;
+        status.querySelector("ul").appendChild(li);
+      });
+      status.querySelector("button").addEventListener("click", function () { confirmed = true; form.requestSubmit(); });
+      status.scrollIntoView({ block: "nearest", behavior: "smooth" });
     }
     btnDocx.addEventListener("click", function () { startGenerate("docx"); });
     btnPdf.addEventListener("click", function () { startGenerate("pdf"); });
@@ -1016,8 +1055,12 @@ app.get("/single", (req, res) => {
       status.className = "show busy";
       setBusy(true);
 
-      fetch("/generate-single", { method: "POST", body: new FormData(form) })
+      var data = new FormData(form);
+      if (confirmed) data.append("confirmed", "1");
+      confirmed = false;
+      fetch("/generate-single", { method: "POST", body: data })
         .then(function (res) {
+          if (res.status === 409) return res.json().then(function (r) { throw { issues: r.issues }; });
           if (res.status === 401) { window.location.href = "/login"; throw { status: 401, text: "Session expired" }; }
           var warnings = res.headers.get("X-Generation-Warnings");
           var count = res.headers.get("X-Notice-Count");
@@ -1053,6 +1096,7 @@ app.get("/single", (req, res) => {
           setBusy(false);
         })
         .catch(function (err) {
+          if (err && err.issues) { setBusy(false); showIssues(err.issues); return; }
           var detail = err && err.text ? " (" + err.status + ") " + err.text : " " + err;
           status.textContent = "Generation failed" + detail;
           status.className = "show err";
@@ -1205,6 +1249,26 @@ app.get("/procuration", (req, res) => {
   res.type("html").send(layout(user, "Procuration", "/procuration", body));
 });
 
+// Everything the document is built from. Stored with the event, so a re-download from
+// the history is the same document.
+function procurationParams(body) {
+  const s = (k) => String(body?.[k] || "").trim();
+  return {
+    tenant: s("tenant"),
+    tenant2: s("tenant2"),
+    dossier: s("dossier"),
+    company: s("company") || "Société Immobilière Latella Enr.",
+    signatory: s("signatory"),
+    signatoryTitle: s("signatoryTitle"),
+    mandataire: s("mandataire"),
+    mandataireTitle: s("mandataireTitle"),
+    honorific: String(body?.honorific ?? "Monsieur").trim(),
+    day: Number(body?.day) || "",
+    month: s("month"),
+    year: Number(body?.year) || new Date().getFullYear(),
+  };
+}
+
 app.post(
   "/procuration/generate",
   upload.none(),
@@ -1218,33 +1282,21 @@ app.post(
         cleanup(workDir);
         return res.status(400).send("Tenant name is required.");
       }
-      const doc = buildProcuration({
-        tenant,
-        tenant2: String(req.body?.tenant2 || "").trim(),
-        dossier: String(req.body?.dossier || "").trim(),
-        company: String(req.body?.company || "").trim() || "Société Immobilière Latella Enr.",
-        signatory: String(req.body?.signatory || "").trim(),
-        signatoryTitle: String(req.body?.signatoryTitle || "").trim(),
-        mandataire: String(req.body?.mandataire || "").trim(),
-        mandataireTitle: String(req.body?.mandataireTitle || "").trim(),
-        honorific: String(req.body?.honorific ?? "Monsieur").trim(),
-        day: Number(req.body?.day) || "",
-        month: String(req.body?.month || "").trim(),
-        year: Number(req.body?.year) || new Date().getFullYear(),
-      });
+      const params = procurationParams(req.body);
+      const doc = buildProcuration(params);
       const today = new Date();
       const ymd = today.toISOString().slice(0, 10);
       const base = `Procuration_${sanitizeFilename(tenant)}_${sanitizeFilename(String(req.body?.dossier || "").trim() || "dossier")}_${ymd}`;
       const fpath = path.join(outDir, base + ".docx");
       fs.writeFileSync(fpath, await Packer.toBuffer(doc));
       const format = String(req.body?.fmt || "docx").toLowerCase() === "pdf" ? "pdf" : "docx";
-      usage.logUsage({ type: "procuration", user: verifySession(readCookie(req)) || "?", format, tenant }, { tenant, tenant2: req.body?.tenant2, dossier: req.body?.dossier, company: req.body?.company, signatory: req.body?.signatory, format });
+      usage.logUsage({ type: "procuration", user: verifySession(readCookie(req)) || "?", format, tenant }, { ...params, format });
       await deliverSingle(res, [fpath], outDir, format, 1, []);
     } catch (err) {
       console.error(err);
       if (!res.headersSent) res.status(500).send("Error generating procuration: " + err.message);
     } finally {
-      res.on("finish", () => cleanup(workDir));
+      cleanupAfter(res, workDir);
     }
   }
 );
@@ -1262,6 +1314,7 @@ app.post(
     try {
       const sigUpload = req.files?.signatures?.[0];
       const signatureImage = sigUpload ? fs.readFileSync(sigUpload.path) : undefined;
+      if (sigUpload) cleanup(sigUpload.path);
       const sender = senderFromBody(req.body);
 
       // A renewal's new term starts the day AFTER the current lease ends — compute it
@@ -1302,6 +1355,7 @@ app.post(
         "Term Length (months)": req.body?.termMonths,
       };
 
+      if (askFirst(req, res, checkRows([row], assetsDir, signatureImage, sender))) return;
       const { count, files, warnings } = await generateRows([row], outDir, assetsDir, signatureImage, sender);
 
       if (count === 0) {
@@ -1309,7 +1363,7 @@ app.post(
         return res.status(400).send("No notice generated — Tenant Name is required.");
       }
 
-      const format = String(req.body?.format || "docx").toLowerCase() === "pdf" ? "pdf" : "docx";
+      const format = String(req.body?.fmt || "docx").toLowerCase() === "pdf" ? "pdf" : "docx";
       usage.logUsage({
         type: "generate", user: verifySession(readCookie(req)) || "?",
         format, count: 1, lang: row.Language || "?",
@@ -1320,7 +1374,7 @@ app.post(
       console.error(err);
       if (!res.headersSent) res.status(500).send("Error generating notice: " + err.message);
     } finally {
-      res.on("finish", () => cleanup(workDir));
+      cleanupAfter(res, workDir);
     }
   }
 );
@@ -1352,11 +1406,14 @@ app.post(
       // (eliminates the per-row "Signature Image Path" column from the data sheet).
       const sigUpload = req.files?.signatures?.[0];
       const signatureImage = sigUpload ? fs.readFileSync(sigUpload.path) : undefined;
+      if (sigUpload) cleanup(sigUpload.path);
 
       // Batch-level sender details (filled on the site) — overrides the per-row columns.
       const sender = senderFromBody(req.body);
 
-      const { count, files, warnings, summary } = await generateNotices(dataFilePath, outDir, assetsDir, signatureImage, sender);
+      const rows = readRows(dataFilePath);
+      if (askFirst(req, res, checkRows(rows, assetsDir, signatureImage, sender))) return;
+      const { count, files, warnings, summary } = await generateRows(rows, outDir, assetsDir, signatureImage, sender);
 
       if (count === 0) {
         cleanup(workDir);
@@ -1380,10 +1437,24 @@ app.post(
       console.error(err);
       if (!res.headersSent) res.status(500).send("Error generating notices: " + err.message);
     } finally {
-      res.on("finish", () => cleanup(workDir));
+      cleanupAfter(res, workDir);
     }
   }
 );
+
+// Holds back notices that need a second look: sends the list and returns true, unless the
+// person has already seen it and chose to generate anyway.
+function askFirst(req, res, issues) {
+  if (!issues.length || req.body?.confirmed === "1") return false;
+  res.status(409).json({ issues });
+  return true;
+}
+
+// Removes a request's working files once the response is over, sent or aborted.
+function cleanupAfter(res, dir) {
+  if (res.writableFinished || res.destroyed) cleanup(dir);
+  else res.on("close", () => cleanup(dir));
+}
 
 function cleanup(dir) {
   fs.rm(dir, { recursive: true, force: true }, () => {});
@@ -1416,21 +1487,25 @@ function dateFromInput(s) {
 
 // Convert generated .docx files to PDF with LibreOffice (headless, isolated profile).
 async function convertToPdf(files, outDir) {
-  const loProfile = path.join(os.tmpdir(), "lo_" + Date.now());
+  const loProfile = fs.mkdtempSync(path.join(os.tmpdir(), "lo_"));
   const converted = [];
-  for (const f of files) {
-    await execFileP(
-      "libreoffice",
-      [
-        "--headless", "--norestore",
-        "-env:UserInstallation=file://" + loProfile,
-        "--convert-to", "pdf",
-        "--outdir", outDir,
-        f,
-      ],
-      { timeout: 120000 }
-    );
-    converted.push(f.replace(/\.docx$/i, ".pdf"));
+  try {
+    for (const f of files) {
+      await execFileP(
+        "libreoffice",
+        [
+          "--headless", "--norestore",
+          "-env:UserInstallation=file://" + loProfile,
+          "--convert-to", "pdf",
+          "--outdir", outDir,
+          f,
+        ],
+        { timeout: 120000 }
+      );
+      converted.push(f.replace(/\.docx$/i, ".pdf"));
+    }
+  } finally {
+    cleanup(loProfile);
   }
   return converted;
 }
@@ -1651,13 +1726,11 @@ const doc = buildCautionnement({
     console.error(err);
     if (!res.headersSent) res.status(500).send("Error g&eacute;n&eacute;rant le cautionnement: " + err.message);
   } finally {
-    res.on("finish", () => cleanup(workDir));
+    cleanupAfter(res, workDir);
   }
 });
 
 // ── TAL Rent Fixation (TAL-004) calculator ──
-
-const FIXATION_IPC = 3.10;
 
 app.get("/fixation", (req, res) => {
   const user = verifySession(readCookie(req));
@@ -1685,15 +1758,16 @@ app.get("/fixation", (req, res) => {
       <input type="number" min="1" id="totalUnits" name="totalUnits" placeholder="e.g. 24">
     </div>
     <div class="field">
-      <label class="lbl" for="ipcPct">IPC (%) <span class="opt">(default ${FIXATION_IPC}%)</span></label>
-      <input type="number" step="0.01" id="ipcPct" name="ipcPct" value="${FIXATION_IPC}">
+      <label class="lbl" for="ipcPct">TAL base rate (%)</label>
+      <input type="number" step="0.01" id="ipcPct" name="ipcPct" min="0" value="${BASE_PCT.toFixed(2)}">
+      <div class="hint">${BASE_PCT.toFixed(2)}% is for ${BASE_PCT_PERIOD}. Enter the new rate once the TAL publishes it.</div>
     </div>
   </div>
 </div>
 
 <div class="card">
   <h2>Building Income (December 2026)</h2>
-  <p style="color:var(--muted);font-size:0.85rem;margin:0.15rem 0 1rem;">Enter the number of units and total monthly rent for each category.</p>
+  <p style="color:var(--muted);font-size:0.85rem;margin:0.15rem 0 1rem;">Enter the number of units and total monthly rent for each category, including the target unit. For vacant or owner-occupied units, use the rent of a comparable unit. The years on this page are for leases ending April 1 to December 31, 2027.</p>
   <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:0 1rem;">
     <div style="font-weight:600;font-size:0.82rem;color:var(--muted);padding:0.3rem 0;"></div>
     <div style="font-weight:600;font-size:0.82rem;color:var(--muted);padding:0.3rem 0;">Units</div>
@@ -1710,6 +1784,12 @@ app.get("/fixation", (req, res) => {
     <div style="padding:0.25rem 0;font-size:0.9rem;">Non-residential spaces</div>
     <div class="field" style="margin:0"><input type="number" min="0" id="commercialUnits" placeholder="e.g. 1"></div>
     <div class="field" style="margin:0"><input type="text" inputmode="decimal" min="0" id="commercialTotalRent" placeholder="e.g. $0.00"></div>
+  </div>
+  <div class="grid3" style="margin-top:1rem;">
+    <div class="field">
+      <label class="lbl" for="otherIncome">Other building income <span class="opt">(per year)</span></label>
+      <input type="text" inputmode="decimal" id="otherIncome" placeholder="e.g. laundry, $1,200.00">
+    </div>
   </div>
 </div>
 
@@ -1734,7 +1814,7 @@ app.get("/fixation", (req, res) => {
     </div>
     <div class="field">
       <label class="lbl" for="taxSchoolPrior">Prior (2025-2026)</label>
-      <input type="text" inputmode="decimal" id="taxSchoolPrior" placeholder="e.g. $19,500.00">
+      <input type="text" inputmode="decimal" id="taxSchoolPrior" placeholder="e.g. $1,950.00">
     </div>
     <div class="field"></div>
   </div>
@@ -1753,8 +1833,8 @@ app.get("/fixation", (req, res) => {
 
 <div class="card">
   <h2>Major Repairs or Improvements (Performed in 2026)</h2>
-  <p style="color:var(--muted);font-size:0.85rem;margin:0.15rem 0 1rem;">Add each expense on a separate line.</p>
-  <div class="repair-head"><span>Description of Repair</span><span>Cost $</span><span>Aid $ (if applicable)</span><span>Units (affected)</span><span></span></div>
+  <p style="color:var(--muted);font-size:0.85rem;margin:0.15rem 0 1rem;">Add each expense on a separate line. Leave the units blank when the work benefits the whole building.</p>
+  <div class="repair-head"><span>Description of Repair</span><span>Cost $</span><span>Aid $ (if applicable)</span><span>Units affected</span><span>Rent of those units</span><span></span></div>
   <div id="repairContainer"></div>
   <button type="button" id="addRepair" style="font-size:0.85rem;padding:0.4rem 0.8rem;border:1px dashed var(--line);background:none;border-radius:8px;cursor:pointer;color:var(--muted);">&plus; Add repair</button>
 </div>
@@ -1767,7 +1847,7 @@ app.get("/fixation", (req, res) => {
 <div id="results"></div>
 
 <script>
-window.fmt$ = function(n){return "$" + Number(n).toLocaleString("en-US", {minimumFractionDigits:2, maximumFractionDigits:2});};
+window.fmt$ = function(n){return (n < 0 ? "-$" : "$") + Math.abs(Number(n)).toLocaleString("en-US", {minimumFractionDigits:2, maximumFractionDigits:2});};
 window.un$ = function(v){return v.replace(/[$ ,]/g, "");};
 (function(){
   var f = document.getElementById("fixForm"), rb = document.getElementById("calcBtn"), rx = document.getElementById("results");
@@ -1786,21 +1866,24 @@ window.un$ = function(v){return v.replace(/[$ ,]/g, "");};
       '<div class="field"><input type="text" data-field="desc" placeholder="Description (e.g. Windows)" value="' + (desc||"") + '"></div>' +
       '<div class="field"><input type="text" data-field="amount" placeholder="Cost $" value="' + (amt||"") + '"></div>' +
       '<div class="field"><input type="text" data-field="aid" placeholder="Aid $" value="' + (aid||"") + '"></div>' +
-      '<div class="field"><input type="number" min="1" data-field="units" placeholder="Units" value="' + (units||"1") + '"></div>' +
+      '<div class="field"><input type="number" min="1" data-field="units" placeholder="All" value="' + (units||"") + '"></div>' +
+      '<div class="field"><input type="text" data-field="unitsRent" placeholder="$ / month"></div>' +
       '<button type="button" class="rclose" onclick="this.parentElement.remove()">&times;</button>';
     bindCurrency(d.querySelector("[data-field=amount]"));
     bindCurrency(d.querySelector("[data-field=aid]"));
+    bindCurrency(d.querySelector("[data-field=unitsRent]"));
     rc.appendChild(d);
   }
   document.getElementById("addRepair").onclick = function(){ addRow(); };
   // Start with 1 empty row
-  addRow("", "", "", 1);
+  addRow();
 
   // Bind currency formatting to all dollar fields
   bindCurrency(document.getElementById("currentRent"));
   bindCurrency(document.getElementById("rentedTotalRent"));
   bindCurrency(document.getElementById("vacantTotalRent"));
   bindCurrency(document.getElementById("commercialTotalRent"));
+  bindCurrency(document.getElementById("otherIncome"));
   bindCurrency(document.getElementById("taxMunicipalCurrent"));
   bindCurrency(document.getElementById("taxMunicipalPrior"));
   bindCurrency(document.getElementById("taxSchoolCurrent"));
@@ -1808,99 +1891,72 @@ window.un$ = function(v){return v.replace(/[$ ,]/g, "");};
   bindCurrency(document.getElementById("insuranceCurrent"));
   bindCurrency(document.getElementById("insurancePrior"));
 
+  function esc(v){ var d = document.createElement("div"); d.textContent = v; return d.innerHTML; }
+  function line(label, amount, hint){
+    return '<tr><td style="padding:0.4rem 0">' + esc(label) + (hint ? '<div class="hint" style="margin:0">' + esc(hint) + '</div>' : '') +
+      '</td><td style="text-align:right;font-weight:600;vertical-align:top;padding:0.4rem 0">' + fmt$(amount) + '</td></tr>';
+  }
+  function pct(n){ return n.toFixed(2) + "%"; }
+  function showError(message){
+    rx.innerHTML = '<div class="card" role="alert" style="background:#fdf0ee;color:#8f2a27;"><p>' + esc(message) + '</p></div>';
+    rx.className = "show";
+  }
+
   f.onsubmit = function(e){
     e.preventDefault(); rb.disabled = true; rb.textContent = "Calculating\u2026";
-    var body = {
-      address: document.getElementById("address").value || "",
-      unit: document.getElementById("unit").value || "",
-      currentRent: parseFloat(un$(document.getElementById("currentRent").value)) || 0,
-      totalUnits: parseInt(document.getElementById("totalUnits").value) || 1,
-      ipcPct: parseFloat(document.getElementById("ipcPct").value) || 3.10,
-      rentedUnits: parseInt(document.getElementById("rentedUnits").value) || 0,
-      rentedTotalRent: parseFloat(un$(document.getElementById("rentedTotalRent").value)) || 0,
-      vacantUnits: parseInt(document.getElementById("vacantUnits").value) || 0,
-      vacantTotalRent: parseFloat(un$(document.getElementById("vacantTotalRent").value)) || 0,
-      commercialUnits: parseInt(document.getElementById("commercialUnits").value) || 0,
-      commercialTotalRent: parseFloat(un$(document.getElementById("commercialTotalRent").value)) || 0,
-      taxMunicipalCurrent: parseFloat(un$(document.getElementById("taxMunicipalCurrent").value)) || 0,
-      taxMunicipalPrior: parseFloat(un$(document.getElementById("taxMunicipalPrior").value)) || 0,
-      taxSchoolCurrent: parseFloat(un$(document.getElementById("taxSchoolCurrent").value)) || 0,
-      taxSchoolPrior: parseFloat(un$(document.getElementById("taxSchoolPrior").value)) || 0,
-      insuranceCurrent: parseFloat(un$(document.getElementById("insuranceCurrent").value)) || 0,
-      insurancePrior: parseFloat(un$(document.getElementById("insurancePrior").value)) || 0,
-      majorRepairs: []
-    };
-    rc.querySelectorAll(".repair-row").forEach(function(row){
-      var d = row.querySelector("[data-field=desc]").value;
-      var a = parseFloat(un$(row.querySelector("[data-field=amount]").value)) || 0;
-      var aid = parseFloat(un$(row.querySelector("[data-field=aid]").value)) || 0;
-      var u = parseInt(row.querySelector("[data-field=units]").value) || 1;
-      if (a > 0) body.majorRepairs.push({description:d, amount:a, aid:aid, units:u});
-    });
-    fetch("/fixation/generate", { method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body) })
+    fetch("/fixation/generate", { method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(fixationInputs()) })
       .then(function(r){ return r.json(); })
       .then(function(d){
-              var rr = d.rentRoll, t = d.total;
-              rx.innerHTML =
-                '<div class="card" style="margin-bottom:1rem;"><h2>Building Income (December 2026)</h2>' +
-                '<table style="width:100%;border-collapse:collapse;font-size:0.9rem;">' +
-                '<tr><td style="padding:0.25rem 0">Rented dwellings</td><td style="text-align:right">'+rr.rentedUnits+' units</td><td style="text-align:right;font-weight:600">$'+rr.rentedTotalRent.toFixed(2)+'</td></tr>' +
-                '<tr><td style="padding:0.25rem 0">Vacant dwellings</td><td style="text-align:right">'+rr.vacantUnits+' units</td><td style="text-align:right;font-weight:600">$'+rr.vacantTotalRent.toFixed(2)+'</td></tr>' +
-                (rr.commercialUnits > 0 ? '<tr><td style="padding:0.25rem 0">Non-residential spaces</td><td style="text-align:right">'+rr.commercialUnits+' units</td><td style="text-align:right;font-weight:600">$'+rr.commercialTotalRent.toFixed(2)+'</td></tr>' : '') +
-                '<tr style="border-top:1px solid var(--line)"><td style="padding:0.45rem 0;font-weight:700">Building total</td><td style="text-align:right"></td><td style="text-align:right;font-weight:700">$'+rr.totalMonthlyRent.toFixed(2)+' /mo</td></tr>' +
-                '<tr><td style="padding:0.25rem 0"></td><td style="text-align:right"></td><td style="text-align:right;color:var(--muted);font-size:0.8rem">$'+rr.annualRentRoll.toFixed(2)+' /yr</td></tr>' +
-                '</table></div>' +
-                '<div class="card"><h2>Adjustment Result</h2>' +
-                '<table style="width:100%;border-collapse:collapse;font-size:0.9rem;">' +
-                '<tr><td style="padding:0.4rem 0">Base adjustment (IPC)</td><td style="text-align:right;font-weight:600">$'+t.baseAdjMonthly.toFixed(2)+'</td></tr>' +
-                '<tr><td style="padding:0.4rem 0">Taxes &amp; Insurance</td><td style="text-align:right;font-weight:600">$'+t.taxesInsAdjMonthly.toFixed(2)+'</td></tr>' +
-                '<tr><td style="padding:0.4rem 0">Major repairs (2026)</td><td style="text-align:right;font-weight:600">$'+t.repairsAdjMonthly.toFixed(2)+'</td></tr>' +
-                '<tr style="border-top:2px solid var(--gold)"><td style="padding:0.6rem 0;font-weight:700">Total monthly adjustment</td><td style="text-align:right;font-weight:700;color:var(--gold);font-size:1.1rem">$'+t.totalAdjMonthly.toFixed(2)+'</td></tr>' +
-                '<tr><td style="padding:0.4rem 0">New monthly rent</td><td style="text-align:right;font-weight:700;font-size:1.1rem">$'+t.newRent.toFixed(2)+'</td></tr>' +
-                '<tr><td style="padding:0.4rem 0">Increase %</td><td style="text-align:right;font-weight:600">'+(t.increasePct*100).toFixed(2)+' %</td></tr>' +
-                          '</table>' +
-                                                    '<div class="btnrow" style="margin-top:1.2rem">' +
-                                                    '<button type="button" class="go" onclick="downloadPdf()">Download PDF Summary</button>' +
-                                                                              '<button type="button" class="go" style="background:var(--ink)" onclick="downloadDocx()">Download Word</button>' +
-                                                    '</div></div>' ;
+        if (d.error) { showError(d.error); return; }
+        var t = d.total, rows = line("Base adjustment", t.baseAdjMonthly, pct(d.inputs.ipcPct) + " of " + fmt$(d.inputs.currentRent));
+        d.taxItems.forEach(function(x){
+          if (!x.prior) return;
+          var change = x.variationPct > 0
+            ? "Up " + pct(x.variationPct) + ", " + pct(x.appliedPct) + " above the base rate"
+            : "Down " + pct(-x.variationPct);
+          rows += line(x.label, x.monthly, change + " \u00d7 " + fmt$(x.unitMonthly) + " a month for this unit");
+        });
+        d.repairs.forEach(function(x){
+          rows += line(x.description || "Major repair", x.monthly, "5% a year of " + fmt$(x.net) + " \u00d7 " + pct(x.share * 100) + " share");
+        });
+        rx.innerHTML =
+          '<div class="card"><h2>Adjustment result</h2>' +
+          '<p class="hint" style="margin:0 0 0.6rem">' + (d.share ? "This unit is " + pct(d.share * 100) + " of the building\u2019s income (" + fmt$(d.rentRoll.annualIncome || d.inputs.currentRent * 12) + " a year). " : "") + 'Amounts are per month.</p>' +
+          '<table style="width:100%;border-collapse:collapse;font-size:0.9rem;">' + rows +
+          '<tr style="border-top:2px solid var(--gold)"><td style="padding:0.6rem 0;font-weight:700">Total monthly adjustment</td><td style="text-align:right;font-weight:700">' + fmt$(t.totalAdjMonthly) + ' (' + pct(t.increasePct * 100) + ')</td></tr>' +
+          '<tr><td style="padding:0.4rem 0;font-weight:700">New monthly rent<div class="hint" style="margin:0;font-weight:400">' + fmt$(t.newRent) + ' rounded to the nearest dollar</div></td><td style="text-align:right;font-weight:700;font-size:1.25rem">' + fmt$(t.roundedRent) + '</td></tr>' +
+          '</table>' +
+          d.notes.map(function(n){ return '<p class="callout" style="margin:0.8rem 0 0">' + esc(n) + '</p>'; }).join("") +
+          '<div class="btnrow" style="margin-top:1.2rem">' +
+          '<button type="button" class="go" onclick="downloadPdf()">Download PDF Summary</button>' +
+          '<button type="button" class="go" style="background:var(--ink)" onclick="downloadDocx()">Download Word</button>' +
+          '</div></div>';
         rx.className = "show";
         window.scrollTo({top:rx.offsetTop-20,behavior:"smooth"});
       })
-      .catch(function(err){ rx.innerHTML = '<div class="card" style="background:#fdf0ee;color:#8f2a27;"><p>Error: ' + err.message + '</p></div>'; rx.className = "show"; })
+      .catch(function(err){ showError("Error: " + err.message); })
       .then(function(){ rb.disabled = false; rb.textContent = "Calculate adjustment"; });
   };
 })();
-function downloadFix(fmt) {
-  var body = {
-    address: document.getElementById("address").value || "",
-    unit: document.getElementById("unit").value || "",
-    currentRent: parseFloat(un$(document.getElementById("currentRent").value)) || 0,
-    totalUnits: parseInt(document.getElementById("totalUnits").value) || 1,
-    ipcPct: parseFloat(document.getElementById("ipcPct").value) || 3.10,
-    rentedUnits: parseInt(document.getElementById("rentedUnits").value) || 0,
-    rentedTotalRent: parseFloat(un$(document.getElementById("rentedTotalRent").value)) || 0,
-    vacantUnits: parseInt(document.getElementById("vacantUnits").value) || 0,
-    vacantTotalRent: parseFloat(un$(document.getElementById("vacantTotalRent").value)) || 0,
-    commercialUnits: parseInt(document.getElementById("commercialUnits").value) || 0,
-    commercialTotalRent: parseFloat(un$(document.getElementById("commercialTotalRent").value)) || 0,
-    taxMunicipalCurrent: parseFloat(un$(document.getElementById("taxMunicipalCurrent").value)) || 0,
-    taxMunicipalPrior: parseFloat(un$(document.getElementById("taxMunicipalPrior").value)) || 0,
-    taxSchoolCurrent: parseFloat(un$(document.getElementById("taxSchoolCurrent").value)) || 0,
-    taxSchoolPrior: parseFloat(un$(document.getElementById("taxSchoolPrior").value)) || 0,
-    insuranceCurrent: parseFloat(un$(document.getElementById("insuranceCurrent").value)) || 0,
-    insurancePrior: parseFloat(un$(document.getElementById("insurancePrior").value)) || 0,
-    majorRepairs: [],
-    fmt: fmt
-  };
+function fixationInputs() {
+  var money = function(el){ return parseFloat(un$(el.value)) || 0; };
+  var body = { majorRepairs: [] };
+  ["address", "unit", "ipcPct"].forEach(function(id){ body[id] = document.getElementById(id).value; });
+  ["totalUnits", "rentedUnits", "vacantUnits", "commercialUnits"].forEach(function(id){ body[id] = parseInt(document.getElementById(id).value) || 0; });
+  ["currentRent", "rentedTotalRent", "vacantTotalRent", "commercialTotalRent", "otherIncome", "taxMunicipalCurrent", "taxMunicipalPrior",
+    "taxSchoolCurrent", "taxSchoolPrior", "insuranceCurrent", "insurancePrior"].forEach(function(id){ body[id] = money(document.getElementById(id)); });
   document.querySelectorAll(".repair-row").forEach(function(row){
-    var a = parseFloat(un$(row.querySelector("[data-field=amount]").value)) || 0;
-    if (a > 0) body.majorRepairs.push({
-      description: row.querySelector("[data-field=desc]").value,
-      amount: a,
-      aid: parseFloat(un$(row.querySelector("[data-field=aid]").value)) || 0,
-      units: parseInt(row.querySelector("[data-field=units]").value) || 1
+    var field = function(name){ return row.querySelector("[data-field=" + name + "]"); };
+    if (money(field("amount")) > 0) body.majorRepairs.push({
+      description: field("desc").value, amount: money(field("amount")), aid: money(field("aid")),
+      units: parseInt(field("units").value) || 0, unitsRent: money(field("unitsRent"))
     });
   });
+  return body;
+}
+function downloadFix(fmt) {
+  var body = fixationInputs();
+  body.fmt = fmt;
   var btn = document.querySelector(".btnrow .go");
   if (btn) btn.disabled = true;
   var addr_slug = (document.getElementById("address").value || "property").replace(/[^a-zA-Z0-9-]/g, "_").replace(/_+/g, "_").replace(/^_|_$/g, "").substring(0, 30) || "property";
@@ -1928,7 +1984,8 @@ app.post("/fixation/generate", requireAuth, express.json(), (req, res) => {
     usage.logUsage({ type: "fixation", user: verifySession(readCookie(req)) || "?" });
     res.json(result);
   } catch (err) {
-    res.status(400).json({ error: err.message });
+    if (!(err instanceof InputError)) console.error(err);
+    res.status(400).json({ error: err instanceof InputError ? err.message : "The calculation failed." });
   }
 });
 
@@ -1947,10 +2004,10 @@ app.post("/fixation/download", requireAuth, express.json(), async (req, res) => 
     const format = String(req.body?.fmt || "pdf").toLowerCase() === "pdf" ? "pdf" : "docx";
     usage.logUsage({ type: "fixation_download", user: verifySession(readCookie(req)) || "?", format });
     await deliverSingle(res, [fpath], outDir, format, 1, []);
-    res.on("finish", () => cleanup(workDir));
+    cleanupAfter(res, workDir);
   } catch (err) {
     console.error(err);
-    if (!res.headersSent) res.status(500).send("Error generating summary: " + err.message);
+    if (!res.headersSent) res.status(err instanceof InputError ? 400 : 500).send("Error generating summary: " + err.message);
   }
 });
 
