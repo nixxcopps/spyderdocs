@@ -78,6 +78,8 @@ svg.i{width:18px;height:18px;flex-shrink:0;stroke:currentColor;fill:none;stroke-
 label.lbl{display:block;font-weight:600;font-size:.84rem;color:var(--ink-2);margin-bottom:.35rem}
 label.lbl .opt{color:var(--faint);font-weight:400;font-size:.78rem}
 .hint{font-size:.8rem;color:var(--muted);margin-top:.35rem}
+.hint.tight{margin:-.4rem 0 .9rem}
+.addr-label{margin:.2rem 0 .5rem;font-size:.84rem;color:var(--muted)}
 .subbox{margin:0 0 1.1rem;padding:.9rem 1rem;background:var(--bg);border:1px solid var(--line-2);border-radius:var(--r)}
 .subbox .grid2{row-gap:.8rem}
 .subbox .field{margin-bottom:0}

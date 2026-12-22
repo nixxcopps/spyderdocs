@@ -64,8 +64,32 @@ const PAGE_GUIDES = {
     ["Check, then save", "You&rsquo;ll see a list of anything missing or late before the notices are made. Save the zip file, as it can&rsquo;t be downloaded again from History."],
     ["Keep proof", NOTICE_PROOF.replace("Send it", "Send each one")],
   ],
+  "/fixation": [
+    ["For leases ending April 1 to December 31, 2027", "The years on this page are set for them."],
+    ["Count every unit", "Building income includes this unit. For a vacant or owner-occupied unit, use the rent of a comparable unit."],
+    ["Enter both years", "Each tax or insurance line needs this year&rsquo;s and last year&rsquo;s amount. Leave both blank to skip it."],
+    ["Repairs", "Leave the units blank when the work benefits the whole building. Otherwise enter how many units it affects and their total rent, including this unit."],
+    ["Base rate", `${BASE_PCT.toFixed(2)}% is for ${BASE_PCT_PERIOD}. For later leases the result is an estimate until the TAL publishes the new rate.`],
+  ],
+  "/procuration": [
+    ["Valid until the case ends", "The company can also revoke it in writing."],
+    ["Fill in the date", "A blank day or month prints an incomplete date in the document."],
+    ["Fields left blank", "The document falls back on Soci&eacute;t&eacute; Immobili&egrave;re Latella Enr., Carmine Latella and Nicola Coppola. Fill them in for any other company."],
+    ["Two signatures", "The company&rsquo;s signatory signs first, then the representative signs to accept the mandate."],
+    ["Fixed wording", "The text says the signatory is the company&rsquo;s president and that it is signed in Montr&eacute;al. Use the Word version to change either."],
+  ],
+  "/cautionnement": [
+    ["Cinq ans au maximum", "Le cautionnement couvre le bail et ses renouvellements."],
+    ["Avant de signer", "La caution confirme avoir pris connaissance du bail, de ses annexes et du r&egrave;glement de l&rsquo;immeuble. Remettez-les-lui d&rsquo;abord."],
+    ["Version anglaise", "Elle vient toujours avec la version fran&ccedil;aise, &agrave; remettre en premier. La caution met ses initiales pour confirmer son choix."],
+    ["Signatures", "La caution et le locateur datent et signent &agrave; la main."],
+    ["Champs vides", "Une ligne &agrave; remplir est imprim&eacute;e pour la plupart des champs laiss&eacute;s vides, dont le montant maximum du loyer."],
+  ],
 };
-const pageGuide = ([[lead, text], ...rest]) => `<details class="guide"><summary><span><b>${lead}.</b> ${text}</span><span class="more">Full guide</span></summary><dl>${rest.map(([t, d]) => `<div><dt>${t}</dt><dd>${d}</dd></div>`).join("")}</dl></details>`;
+// Heading of a form section: red label, a question, and an optional short note on the same line.
+const sectionTitle = (label, question, aside) => `<span class="eyebrow">${label}</span><h2>${question}${aside ? ` <span class="aside">(${aside})</span>` : ""}</h2>`;
+const sectionHead = (...args) => `<div class="senderhead">${sectionTitle(...args)}</div>`;
+const pageGuide = ([[lead, text], ...rest], more = "Full guide") => `<details class="guide"><summary><span><b>${lead}.</b> ${text}</span><span class="more">${more}</span></summary><dl>${rest.map(([t, d]) => `<div><dt>${t}</dt><dd>${d}</dd></div>`).join("")}</dl></details>`;
 
 // Page headers for tool pages whose bodies start straight with a form.
 const PAGE_HEADS = {
@@ -73,7 +97,7 @@ const PAGE_HEADS = {
   "/batch": ["Renewal notices", "Upload an Excel data sheet and generate a notice for every tenant in it."],
   "/fixation": ["Tools", "Work out the TAL-004 per-unit adjustment from base rate, taxes, insurance and major repairs."],
   "/procuration": ["Tools", "Mandate authorizing a representative to act for the company before the TAL."],
-  "/cautionnement": ["Tools", "Lease guarantee (cautionnement de bail) for a guarantor."],
+  "/cautionnement": ["Tools", "Garantie du bail sign&eacute;e par un endosseur (lease guarantee)."],
 };
 
 // ── Dashboard layout helper ──
@@ -85,7 +109,7 @@ function layout(user, pageTitle, activeNav, bodyContent) {
   ).join("");
   const grp = label => `<div class="grp">${label}</div>`;
   const head = PAGE_HEADS[activeNav]
-    ? `<div class="page-head"><span class="eyebrow">${PAGE_HEADS[activeNav][0]}</span><h1>${pageTitle}</h1><p>${PAGE_HEADS[activeNav][1]}</p>${PAGE_GUIDES[activeNav] ? pageGuide(PAGE_GUIDES[activeNav]) : ""}</div>`
+    ? `<div class="page-head"><span class="eyebrow">${PAGE_HEADS[activeNav][0]}</span><h1>${pageTitle}</h1><p>${PAGE_HEADS[activeNav][1]}</p>${PAGE_GUIDES[activeNav] ? pageGuide(PAGE_GUIDES[activeNav], activeNav === "/cautionnement" ? "Guide complet" : undefined) : ""}</div>`
     : "";
   const crumbs = activeNav === "/"
     ? `<b>Dashboard</b>`
@@ -97,7 +121,7 @@ function layout(user, pageTitle, activeNav, bodyContent) {
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Playfair+Display:wght@600;700&display=swap" rel="stylesheet">
 <link rel="icon" type="image/png" sizes="32x32" href="/favicon-spyder-32.png">
 <link rel="icon" type="image/png" sizes="16x16" href="/favicon-spyder-16.png">
-<link rel="stylesheet" href="/static/style.css?v=14">
+<link rel="stylesheet" href="/static/style.css?v=15">
 <style>
 .repair-head{display:grid;grid-template-columns:1fr 100px 100px 70px 110px 30px;gap:0.5rem;margin:0.5rem 0;font-size:0.72rem;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:0.05em}
 .repair-row{display:grid;grid-template-columns:1fr 100px 100px 70px 110px 30px;gap:0.5rem;align-items:center;margin-bottom:0.5rem}
@@ -235,7 +259,7 @@ function loginPage(hasError) {
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&family=Playfair+Display:wght@600;700&display=swap" rel="stylesheet">
 <link rel="icon" type="image/png" sizes="32x32" href="/favicon-spyder-32.png">
 <link rel="icon" type="image/png" sizes="16x16" href="/favicon-spyder-16.png">
-<link rel="stylesheet" href="/static/style.css?v=14">
+<link rel="stylesheet" href="/static/style.css?v=15">
 <style>
   body { min-height: 100vh; background: radial-gradient(1200px 600px at 15% -10%, #efe7da 0%, transparent 60%), radial-gradient(900px 500px at 110% 110%, #f2dedb 0%, transparent 55%), var(--bg); display: flex; align-items: center; justify-content: center; padding: 1rem; }
   .card { max-width: 400px; width: 100%; box-shadow: var(--shadow-lg); padding: 2.4rem 2.4rem 2rem; border-radius: 20px; }
@@ -1145,7 +1169,8 @@ app.get("/procuration", (req, res) => {
 <form id="procForm">
     <input type="hidden" id="fmt" name="fmt" value="docx">
     <div class="card">
-      <h2>Dossier</h2>
+      ${sectionHead("Case details", "Which case is it for?")}
+      <div class="grid3">
       <div class="field">
         <label class="lbl" for="tenant">Tenant 1 (partie au dossier)</label>
         <input type="text" id="tenant" name="tenant" required placeholder="e.g. Rose-Marie Mastropietro">
@@ -1158,10 +1183,11 @@ app.get("/procuration", (req, res) => {
         <label class="lbl" for="dossier">Dossier number</label>
         <input type="text" id="dossier" name="dossier" placeholder="e.g. 671955">
       </div>
+      </div>
     </div>
 
     <div class="card">
-      <h2>Soci&eacute;t&eacute; &amp; signataire</h2>
+      ${sectionHead("Company details", "Who is giving the mandate?")}
       <div class="field">
         <label class="lbl" for="company">Company name</label>
         <input type="text" id="company" name="company" placeholder="e.g. 1777777 Canada Inc.">
@@ -1179,7 +1205,7 @@ app.get("/procuration", (req, res) => {
     </div>
 
     <div class="card">
-      <h2>Mandataire</h2>
+      ${sectionHead("Representative details", "Who will represent the company?", "the mandataire")}
       <div class="grid3">
         <div class="field">
           <label class="lbl" for="honorific">Title</label>
@@ -1198,13 +1224,9 @@ app.get("/procuration", (req, res) => {
           <input type="text" id="mandataireTitle" name="mandataireTitle" placeholder="e.g. Mandataire">
         </div>
       </div>
-    </div>
-
-    <div class="card">
-      <h2>Date</h2>
       <div class="grid3">
         <div class="field">
-          <label class="lbl" for="day">Day</label>
+          <label class="lbl" for="day">Signing date &mdash; day</label>
           <input type="number" min="1" max="31" id="day" name="day" placeholder="e.g. 15">
         </div>
         <div class="field">
@@ -1588,17 +1610,17 @@ app.get("/cautionnement", (req, res) => {
 <input type="hidden" id="fmt" name="fmt" value="docx">
 
 <div class="card">
-  <div class="field" style="margin-bottom:0"><label class="lbl" for="lang">Langue du document</label>
-    <select id="lang" name="lang">
-      <option value="fr">Fran&ccedil;ais</option>
-      <option value="en">English (avec la version fran&ccedil;aise)</option>
-    </select>
-    <div class="hint" id="langHint" hidden>Page 1&nbsp;: version fran&ccedil;aise, &agrave; remettre d&rsquo;abord &agrave; la caution. Page 2&nbsp;: version anglaise, &agrave; signer, avec les initiales de la caution pour confirmer ce choix.</div>
+  <div class="senderhead split">
+    <div>${sectionTitle("Endosseur", "Qui garantit le bail&nbsp;?")}</div>
+    <div>
+      <label class="lbl" for="lang">Langue du document</label>
+      <select id="lang" name="lang">
+        <option value="fr">Fran&ccedil;ais</option>
+        <option value="en">English (avec le fran&ccedil;ais)</option>
+      </select>
+    </div>
   </div>
-</div>
-
-<div class="card">
-  <h2>Endosseur</h2>
+  <div class="hint tight" id="langHint" hidden>Page 1&nbsp;: version fran&ccedil;aise, &agrave; remettre d&rsquo;abord &agrave; la caution. Page 2&nbsp;: version anglaise, &agrave; signer, avec les initiales de la caution pour confirmer ce choix.</div>
   <div class="field">
     <label class="lbl" for="guarantor">Nom complet de l&rsquo;endosseur</label>
     <input type="text" id="guarantor" name="guarantor" placeholder="e.g. Jean Tremblay">
@@ -1616,7 +1638,7 @@ app.get("/cautionnement", (req, res) => {
     </div>
     <div class="field"><label class="lbl" for="dobYear">Ann&eacute;e</label><input type="number" min="1900" max="2100" id="dobYear" name="dobYear" placeholder="e.g. 1980"></div>
   </div>
-  <div class=\"field\"><label class=\"lbl\" for=\"address_no\">Adresse de la caution</label></div>
+  <div class="addr-label">Adresse de la caution</div>
   <div class=\"grid3\">
     <div class=\"field\"><label class=\"lbl\" for=\"addrUnit\">No. unit&#233; <span class=\"opt\">(optionnel)</span></label><input type=\"text\" id=\"addrUnit\" name=\"addrUnit\" placeholder=\"e.g. 101\"></div>
     <div class=\"field\"><label class=\"lbl\" for=\"addrNumber\">No. civique</label><input type=\"text\" id=\"addrNumber\" name=\"addrNumber\" placeholder=\"e.g. 1234\"></div>
@@ -1635,10 +1657,12 @@ app.get("/cautionnement", (req, res) => {
 </div>
 
 <div class="card">
-  <h2>Locataire &amp; garantie</h2>
+  ${sectionHead("Locataire et logement", "Quel bail est garanti&nbsp;?")}
+  <div class="grid2">
   <div class="field"><label class="lbl" for="tenant">Locataire</label><input type="text" id="tenant" name="tenant" required placeholder="e.g. Rose-Marie Mastropietro"></div>
   <div class="field"><label class="lbl" for="tenant2">Locataire 2 <span class="opt">(optionnel)</span></label><input type="text" id="tenant2" name="tenant2" placeholder="e.g. Giovanni Mastropietro"></div>
-  <div class="field"><label class="lbl" for="leaseAddress__unit">Adresse du logement lou&eacute;</label></div>
+  </div>
+  <div class="addr-label">Adresse du logement lou&eacute;</div>
   <div class=\"grid3\">
       <div class=\"field\"><label class=\"lbl\" for=\"leaseUnit\">No. unit&eacute; <span class=\"opt\">(optionnel)</span></label><input type=\"text\" id=\"leaseUnit\" name=\"leaseUnit\" placeholder=\"e.g. 104\"></div>
       <div class=\"field\"><label class=\"lbl\" for=\"leaseNumber\">No. civique</label><input type=\"text\" id=\"leaseNumber\" name=\"leaseNumber\" placeholder=\"e.g. 7211\"></div>
@@ -1686,7 +1710,7 @@ function fmtPhone(el){var v=el.value.replace(/\D/g,"");if(v.length===10){el.valu
   function setBusy(b){ btnDocx.disabled = b; btnPdf.disabled = b; }
   function startGenerate(fmt){
     document.getElementById("fmt").value = fmt;
-    status.textContent = fmt === "pdf" ? "G&eacute;n&eacute;ration du PDF&hellip;" : "G&eacute;n&eacute;ration du document&hellip;";
+    status.textContent = fmt === "pdf" ? "Génération du PDF…" : "Génération du document…";
     status.className = "show busy";
     setBusy(true);
     fetch("/cautionnement/generate", { method: "POST", body: new FormData(form) })
@@ -1705,13 +1729,13 @@ function fmtPhone(el){var v=el.value.replace(/\D/g,"");if(v.length===10){el.valu
         });
       })
       .then(function(){
-        status.textContent = "Document g&eacute;n&eacute;r&eacute; et t&eacute;l&eacute;charg&eacute;.";
+        status.textContent = "Document généré et téléchargé.";
         status.className = "show ok";
         setBusy(false);
       })
       .catch(function(err){
         var detail = err && err.text ? " (" + err.status + ") " + err.text : " " + err;
-        status.textContent = "G&eacute;n&eacute;ration &eacute;chou&eacute;e" + detail;
+        status.textContent = "Génération échouée" + detail;
         status.className = "show err";
         setBusy(false);
       });
@@ -1784,9 +1808,9 @@ app.get("/fixation", (req, res) => {
   res.type("html").send(layout(user, "Rent Fixation 2027", "/fixation", `<form id="fixForm">
 
 <div class="card">
-  <h2>Target Unit</h2>
-  <div class="grid2">
-    <div class="field">
+  ${sectionHead("Unit details", "Which unit is it for?")}
+  <div class="grid3">
+    <div class="field span2">
       <label class="lbl" for="address">Address</label>
       <input type="text" id="address" name="address" placeholder="e.g. 1234 Any Street">
     </div>
@@ -1807,18 +1831,17 @@ app.get("/fixation", (req, res) => {
     <div class="field">
       <label class="lbl" for="ipcPct">TAL base rate (%)</label>
       <input type="number" step="0.01" id="ipcPct" name="ipcPct" min="0" value="${BASE_PCT.toFixed(2)}">
-      <div class="hint">${BASE_PCT.toFixed(2)}% is for ${BASE_PCT_PERIOD}. Enter the new rate once the TAL publishes it.</div>
     </div>
   </div>
+  <div class="hint tight">${BASE_PCT.toFixed(2)}% is for ${BASE_PCT_PERIOD}. Enter the new rate once the TAL publishes it.</div>
 </div>
 
 <div class="card">
-  <h2>Building Income (December 2026)</h2>
-  <p style="color:var(--muted);font-size:0.85rem;margin:0.15rem 0 1rem;">Enter the number of units and total monthly rent for each category, including the target unit. For vacant or owner-occupied units, use the rent of a comparable unit. The years on this page are for leases ending April 1 to December 31, 2027.</p>
-  <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:0 1rem;">
-    <div style="font-weight:600;font-size:0.82rem;color:var(--muted);padding:0.3rem 0;"></div>
-    <div style="font-weight:600;font-size:0.82rem;color:var(--muted);padding:0.3rem 0;">Units</div>
-    <div style="font-weight:600;font-size:0.82rem;color:var(--muted);padding:0.3rem 0;">Monthly rent ($)</div>
+  ${sectionHead("Building income", "What does the building bring in?", "December 2026, including this unit")}
+  <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:0.4rem 1rem;align-items:center;">
+    <div style="font-weight:600;font-size:0.82rem;color:var(--muted);"></div>
+    <div style="font-weight:600;font-size:0.82rem;color:var(--muted);">Units</div>
+    <div style="font-weight:600;font-size:0.82rem;color:var(--muted);">Monthly rent ($)</div>
 
     <div style="padding:0.25rem 0;font-size:0.9rem;">Rented dwellings</div>
     <div class="field" style="margin:0"><input type="number" min="0" id="rentedUnits" placeholder="e.g. 23"></div>
@@ -1841,8 +1864,7 @@ app.get("/fixation", (req, res) => {
 </div>
 
 <div class="card">
-  <h2>Taxes &amp; Insurance</h2>
-  <p style="color:var(--muted);font-size:0.85rem;margin:0.15rem 0 1rem;">Enter the annual amounts for the current year and the prior year.</p>
+  ${sectionHead("Taxes and insurance", "How much did they change?", "full-year amounts, both years")}
   <div class="grid3">
     <div class="field">
       <label class="lbl" for="taxMunicipalCurrent">Municipal Taxes (2027)</label>
@@ -1879,15 +1901,13 @@ app.get("/fixation", (req, res) => {
 </div>
 
 <div class="card">
-  <h2>Major Repairs or Improvements (Performed in 2026)</h2>
-  <p style="color:var(--muted);font-size:0.85rem;margin:0.15rem 0 1rem;">Add each expense on a separate line. Leave the units blank when the work benefits the whole building.</p>
+  ${sectionHead("Major repairs or improvements", "What work was done in 2026?", "one line per expense")}
   <div class="repair-head"><span>Description of Repair</span><span>Cost $</span><span>Aid $ (if applicable)</span><span>Units affected</span><span>Rent of those units</span><span></span></div>
   <div id="repairContainer"></div>
   <button type="button" id="addRepair" style="font-size:0.85rem;padding:0.4rem 0.8rem;border:1px dashed var(--line);background:none;border-radius:8px;cursor:pointer;color:var(--muted);">&plus; Add repair</button>
-</div>
-
-<div class="btnrow">
-  <button type="submit" class="go" id="calcBtn">Calculate adjustment</button>
+  <div class="btnrow">
+    <button type="submit" class="go" id="calcBtn">Calculate adjustment</button>
+  </div>
 </div>
 </form>
 
