@@ -4,6 +4,7 @@ const fs = require("fs");
 const path = require("path");
 const XLSX = require("xlsx");
 const { Document, Packer } = require("docx");
+const { checkNotice, summarize } = require("./notice-check");
 const { buildFrenchNotice } = require("./templates/fr");
 let buildEnglishNotice;
 try {
@@ -76,6 +77,11 @@ function coerceRow(row) {
   const language = String(cell("Language") || "FR").toUpperCase();
   return {
     language,
+    // As entered, for the checks in notice-check.js.
+    dates: {
+      notice: cell("Notice Date"), leaseEnd: cell("Current Lease End Date"),
+      termStart: cell("New Term Start"), termEnd: cell("New Term End"),
+    },
     noticeDate: formatDate(cell("Notice Date"), language, "[Notice Date]"),
     noticeDateFilename: isoDate(cell("Notice Date"), "NoticeDate"),
     tenantName: cell("Tenant Name"),
@@ -109,6 +115,37 @@ function coerceRow(row) {
   };
 }
 
+// A row in the shape the templates expect, with the batch-level sender and signature
+// applied. Null for a blank row.
+function prepareRow(raw, baseDir, signatureImage, sender) {
+  const d = coerceRow(raw);
+  if (!d.tenantName) return null;
+
+  // Batch-level sender (filled on the site) overrides the per-row sender columns.
+  if (sender) {
+    for (const k of ["entityName", "entityAddress", "signatoryName", "signatoryTitle", "contactPhone", "contactEmail"]) {
+      if (sender[k]) d[k] = sender[k];
+    }
+  }
+
+  // Batch-level signature (uploaded at request time) wins and applies to every notice.
+  // The per-row "Signature Image Path" column is only a legacy fallback (old sheets / CLI).
+  if (signatureImage && signatureImage.length) {
+    d.signatureImage = signatureImage;
+    d.signatureImagePath = null;
+  } else {
+    const sigPath = d.signatureImagePath ? path.resolve(baseDir, d.signatureImagePath) : null;
+    d.signatureImage = sigPath && fs.existsSync(sigPath) ? fs.readFileSync(sigPath) : undefined;
+  }
+  return d;
+}
+
+// What to look at before these rows are sent to tenants, as readable lines.
+function checkRows(rows, assetsDir, signatureImage, sender) {
+  const notices = rows.map((raw) => prepareRow(raw, assetsDir || ".", signatureImage, sender)).filter(Boolean);
+  return summarize(notices.map((d) => ({ tenant: d.tenantName, issues: checkNotice(d) })));
+}
+
 /**
  * Reads an Excel data sheet and writes one .docx per row into outDir.
  * @param {string} dataFile - path to the .xlsx data sheet
@@ -134,26 +171,10 @@ async function generateRows(rows, outDir, assetsDir, signatureImage, sender) {
   const summary = { talStandard: 0, talPending: 0, langs: {} };
 
   for (const raw of rows) {
-    const d = coerceRow(raw);
-    if (!d.tenantName) continue; // skip blank rows
-
-    // Batch-level sender (filled on the site) overrides the per-row sender columns.
-    if (sender) {
-      for (const k of ["entityName", "entityAddress", "signatoryName", "signatoryTitle", "contactPhone", "contactEmail"]) {
-        if (sender[k]) d[k] = sender[k];
-      }
-    }
-
-    // Batch-level signature (uploaded at request time) wins and applies to every notice.
-    // The per-row "Signature Image Path" column is only a legacy fallback (old sheets / CLI).
-    if (signatureImage && signatureImage.length) {
-      d.signatureImage = signatureImage;
-    } else {
-      const sigPath = d.signatureImagePath ? path.resolve(baseDir, d.signatureImagePath) : null;
-      d.signatureImage = sigPath && fs.existsSync(sigPath) ? fs.readFileSync(sigPath) : undefined;
-      if (d.signatureImagePath && !d.signatureImage) {
-        warnings.push(`${d.tenantName}: signature image "${d.signatureImagePath}" not found, using placeholder.`);
-      }
+    const d = prepareRow(raw, baseDir, signatureImage, sender);
+    if (!d) continue; // skip blank rows
+    if (d.signatureImagePath && !d.signatureImage) {
+      warnings.push(`${d.tenantName}: signature image "${d.signatureImagePath}" not found, using placeholder.`);
     }
 
     let children;
@@ -207,11 +228,14 @@ async function generateRows(rows, outDir, assetsDir, signatureImage, sender) {
   return { count, files, warnings, summary };
 }
 
-async function generateNotices(dataFile, outDir, assetsDir, signatureImage, sender) {
+function readRows(dataFile) {
   const wb = XLSX.readFile(dataFile, { cellDates: true });
   const sheet = wb.Sheets[wb.SheetNames[0]];
-  const rows = XLSX.utils.sheet_to_json(sheet, { defval: "" });
-  return generateRows(rows, outDir, assetsDir, signatureImage, sender);
+  return XLSX.utils.sheet_to_json(sheet, { defval: "" });
 }
 
-module.exports = { generateNotices, generateRows, TEMPLATE_NAME, sanitizeFilename };
+async function generateNotices(dataFile, outDir, assetsDir, signatureImage, sender) {
+  return generateRows(readRows(dataFile), outDir, assetsDir, signatureImage, sender);
+}
+
+module.exports = { generateNotices, generateRows, readRows, checkRows, TEMPLATE_NAME, sanitizeFilename };

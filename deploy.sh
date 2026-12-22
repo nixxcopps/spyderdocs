@@ -15,7 +15,7 @@ ssh "$VM" "mkdir -p $BACKUP_DIR && cp ~/renewal-generator/*.js ~/renewal-generat
 
 FILES=("$@")
 if [ ${#FILES[@]} -eq 0 ]; then
-    FILES=("server.js" "procuration.js" "fixation.js" "fixation-pdf.js" "cautionnement.js" "lib.js" "usage.js" "users.js" "admin.js")
+    FILES=("server.js" "procuration.js" "fixation.js" "fixation-pdf.js" "cautionnement.js" "lib.js" "notice-check.js" "usage.js" "users.js" "admin.js")
 fi
 
 echo "→ Deploying ${#FILES[@]} file(s): ${FILES[*]}"

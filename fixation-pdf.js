@@ -1,4 +1,4 @@
-// fixation-pdf.js — build a PDF summary of a TAL-004 rent fixated result.
+// fixation-pdf.js — build a PDF summary of a TAL-004 rent fixation result.
 const { Document, Paragraph, TextRun, AlignmentType, Table, TableRow, TableCell, WidthType } = require("docx");
 
 const FONT = "Arial";
@@ -32,15 +32,15 @@ function buildSummary(data) {
   const i = data.inputs || {};
   const r = data.rentRoll || {};
   const t = data.total || {};
-  const rent = t.newRent || 0;
-  const rounded = Math.round(rent);
+  const pct = (n) => (n || 0).toFixed(2) + "%";
+  const money = (n) => (n < 0 ? "-$" : "$") + Math.abs(n || 0).toFixed(2);
 
   const children = [
     p("TAL Rent Fixation 2027 \u2014 Summary", { bold: true, size: SZ_TITLE, align: AlignmentType.CENTER, after: 60 }),
-        p("Fixation calculation under the TAL-004 formula", {
+        p("Estimate under the Regulation respecting the criteria for the fixing of rent", {
       size: SZ_H, align: AlignmentType.CENTER, after: 30,
     }),
-    p("Current rent: $" + (i.currentRent || 0).toFixed(2) + "/mo  |  Total units: " + (i.totalUnits || 0) + "  |  IPC: " + (i.ipcPct || 0).toFixed(2) + "%", {
+    p("Current rent: $" + (i.currentRent || 0).toFixed(2) + "/mo  |  Total units: " + (i.totalUnits || 0) + "  |  Base rate: " + pct(i.ipcPct), {
       bold: true, size: SZ_TITLE, align: AlignmentType.CENTER, after: 280,
     }),
 
@@ -54,21 +54,23 @@ function buildSummary(data) {
       cell("Category", { bold: true, width: 50 }), cell("Units", { bold: true, width: 20 }), cell("Monthly Rent", { bold: true, width: 30 }),
     ]}),
     new TableRow({ children: [
-      cell("Rented dwellings"), cell(String(r.rentedUnits || 0)), cell("$" + (r.rentedTotalRent || 0).toFixed(2)),
+      cell("Rented dwellings"), cell(String(i.rentedUnits || 0)), cell("$" + (i.rentedTotalRent || 0).toFixed(2)),
     ]}),
     new TableRow({ children: [
-      cell("Vacant dwellings"), cell(String(r.vacantUnits || 0)), cell("$" + (r.vacantTotalRent || 0).toFixed(2)),
+      cell("Vacant dwellings"), cell(String(i.vacantUnits || 0)), cell("$" + (i.vacantTotalRent || 0).toFixed(2)),
     ]}),
   ];
-  if ((r.commercialUnits || 0) > 0) {
+  if ((i.commercialUnits || 0) > 0) {
     incomeRows.push(new TableRow({ children: [
-      cell("Non-residential spaces"), cell(String(r.commercialUnits)), cell("$" + (r.commercialTotalRent || 0).toFixed(2)),
+      cell("Non-residential spaces"), cell(String(i.commercialUnits)), cell("$" + (i.commercialTotalRent || 0).toFixed(2)),
     ]}));
   }
   incomeRows.push(new TableRow({ children: [
     cell("Building total", { bold: true }), cell(""), cell("$" + (r.totalMonthlyRent || 0).toFixed(2) + " /mo"),
   ]}));
 
+  if (i.otherIncome) incomeRows.push(new TableRow({ children: [cell("Other income"), cell(""), cell(money(i.otherIncome) + " /yr")] }));
+  if (data.share) incomeRows.push(new TableRow({ children: [cell("This unit's share", { bold: true }), cell(""), cell(pct(data.share * 100))] }));
   children.push(new Table({ rows: incomeRows, width: { size: 100, type: WidthType.PERCENTAGE } }));
   children.push(blank(200));
 
@@ -111,7 +113,7 @@ function buildSummary(data) {
         repairRows.push(new TableRow({ children: [
           cell(rp.description || ""), cell("$" + (rp.amount || 0).toFixed(2)),
           cell("$" + (rp.aid || 0).toFixed(2)), cell("$" + (rp.net || 0).toFixed(2)),
-          cell(String(rp.units || 1)),
+          cell(rp.units ? String(rp.units) : "All"),
         ]}));
       });
     } else {
@@ -132,21 +134,27 @@ function buildSummary(data) {
     new TableRow({ children: [
       cell("Component", { bold: true, width: 60 }), cell("Monthly Amount", { bold: true, width: 40 }),
     ]}),
-    new TableRow({ children: [cell("Base adjustment (IPC)"), cell("$" + (t.baseAdjMonthly || 0).toFixed(2))] }),
-    new TableRow({ children: [cell("Taxes & Insurance"), cell("$" + (t.taxesInsAdjMonthly || 0).toFixed(2))] }),
-    new TableRow({ children: [cell("Major repairs (2026)"), cell("$" + (t.repairsAdjMonthly || 0).toFixed(2))] }),
-    new TableRow({ children: [cell("Total monthly adjustment", { bold: true }), cell("$" + (t.totalAdjMonthly || 0).toFixed(2))] }),
-    new TableRow({ children: [cell("New monthly rent", { bold: true }), cell("$" + rent.toFixed(2))] }),
-    new TableRow({ children: [cell("Rounded to nearest dollar", { bold: true }), cell("$" + rounded + ".00")] }),
+    new TableRow({ children: [cell(`Base adjustment (${pct(i.ipcPct)} of the rent)`), cell(money(t.baseAdjMonthly))] }),
+    ...(data.taxItems || []).filter((x) => x.prior).map((x) => new TableRow({ children: [
+      cell(`${x.label}: ${x.variationPct > 0 ? `up ${pct(x.variationPct)}, ${pct(x.appliedPct)} above the base rate` : `down ${pct(-x.variationPct)}`}, on ${money(x.unitMonthly)}/mo for this unit`),
+      cell(money(x.monthly)),
+    ] })),
+    ...(data.repairs || []).map((x) => new TableRow({ children: [
+      cell(`${x.description || "Major repair"}: 5% a year of ${money(x.net)}, ${pct(x.share * 100)} share`), cell(money(x.monthly)),
+    ] })),
+    new TableRow({ children: [cell("Total monthly adjustment", { bold: true }), cell(`${money(t.totalAdjMonthly)} (${pct(t.increasePct * 100)})`)] }),
+    new TableRow({ children: [cell("New monthly rent"), cell(money(t.newRent))] }),
+    new TableRow({ children: [cell("Rounded to nearest dollar", { bold: true }), cell(money(t.roundedRent), { bold: true })] }),
   ];
   children.push(new Table({ rows: adjRows, width: { size: 100, type: WidthType.PERCENTAGE } }));
   children.push(blank(200));
+  for (const note of data.notes || []) children.push(p(note, { size: SZ_SMALL }));
 
   return new Document({
     title: "TAL Rent Fixation Summary",
     subject: "Rent adjustment calculation",
     creator: "SpyderDocs",
-    description: "TAL-004 rent fixated summary",
+    description: "TAL-004 rent fixation summary",
     sections: [{
       properties: {
         page: {

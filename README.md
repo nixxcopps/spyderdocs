@@ -83,6 +83,22 @@ New Term Start, New Term End, Term Length (months).
   (or a "Signature Image Path" column) still work as a fallback when no site values are provided —
   CLI behavior unchanged.
 
+## Checks before a notice is generated
+
+The site lists blanks (including `[Signature]`), a new rent lower than the current one, and
+notice dates outside the legal period, and waits for "Generate anyway". The rules are in
+`notice-check.js`: 3 to 6 months before the end of a lease of 12 months or more, 1 to 2
+months for a shorter one (C.c.Q. art. 1942).
+
+## Rent fixation calculator
+
+`fixation.js` follows the Regulation respecting the criteria for the fixing of rent
+(T-15.01, r. 2) as in force since January 1, 2026. Each January, when the TAL publishes the
+new base percentage, update `BASE_PCT` and `BASE_PCT_PERIOD` there, and the years on the page
+in `server.js` and in `fixation-pdf.js`.
+
+Run the tests with `npm test`.
+
 ## User accounts
 
 The administrator (`AUTH_USER`) manages accounts at `/admin/users`. They are stored with
