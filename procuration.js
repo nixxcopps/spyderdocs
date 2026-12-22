@@ -44,6 +44,14 @@ function ordinalDay(d) {
   return d === 1 ? "1er" : `${d}e`;
 }
 
+const MONTHS = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"];
+
+// False for a blank or impossible date, such as 31 février.
+function isRealDate(day, month, year) {
+  const m = MONTHS.indexOf(month);
+  return m >= 0 && Number.isInteger(day) && day >= 1 && day <= new Date(year, m + 1, 0).getDate();
+}
+
 function buildProcuration({ tenant, tenant2, dossier, company, signatory, signatoryTitle, mandataire, mandataireTitle, honorific, day, month, year }) {
   const m = (mandataire || "Nicola Coppola").trim();
   const h = honorific ? honorific + " " : "";
@@ -115,4 +123,4 @@ function buildProcuration({ tenant, tenant2, dossier, company, signatory, signat
   });
 }
 
-module.exports = { buildProcuration };
+module.exports = { buildProcuration, isRealDate };
