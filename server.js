@@ -420,6 +420,7 @@ app.post("/regenerate", express.json(), async (req, res) => {
     if (event.type === "cautionnement") {
       function compA(num, st, u, ci, pr, pc){var p=[];if(num)p.push(num);if(st)p.push(st);if(u)p.push("#"+u);if(ci&&pr)p.push(ci+", "+pr+(pc?" "+pc:""));else if(ci)p.push(ci);else if(pr)p.push(pr);return p.join(" ");}
       doc = buildCautionnement({
+        lang: params.lang,
         guarantor: params.guarantor || "",
         dobDay: params.dobDay || "",
         dobMonth: params.dobMonth || "",
@@ -436,7 +437,7 @@ app.post("/regenerate", express.json(), async (req, res) => {
         leaseYear: params.leaseYear || "",
         maxRent: params.maxRent || "",
       });
-      base = `Cautionnement_${(params.tenant || "regenerated").replace(/\W/g, "_")}`;
+      base = `Cautionnement_${params.lang === "en" ? "EN_" : ""}${(params.tenant || "regenerated").replace(/\W/g, "_")}`;
     } else if (event.type === "procuration") {
       if (!canRedownload(event)) return res.status(410).send("This older entry doesn't have every detail of the original. Create the procuration again instead.");
       doc = buildProcuration(params);
@@ -1587,6 +1588,16 @@ app.get("/cautionnement", (req, res) => {
 <input type="hidden" id="fmt" name="fmt" value="docx">
 
 <div class="card">
+  <div class="field" style="margin-bottom:0"><label class="lbl" for="lang">Langue du document</label>
+    <select id="lang" name="lang">
+      <option value="fr">Fran&ccedil;ais</option>
+      <option value="en">English (avec la version fran&ccedil;aise)</option>
+    </select>
+    <div class="hint" id="langHint" hidden>Page 1&nbsp;: version fran&ccedil;aise, &agrave; remettre d&rsquo;abord &agrave; la caution. Page 2&nbsp;: version anglaise, &agrave; signer, avec les initiales de la caution pour confirmer ce choix.</div>
+  </div>
+</div>
+
+<div class="card">
   <h2>Endosseur</h2>
   <div class="field">
     <label class="lbl" for="guarantor">Nom complet de l&rsquo;endosseur</label>
@@ -1665,6 +1676,10 @@ app.get("/cautionnement", (req, res) => {
 function fmtPhone(el){var v=el.value.replace(/\D/g,"");if(v.length===10){el.value="("+v.slice(0,3)+") "+v.slice(3,6)+"-"+v.slice(6)}else if(v.length>0&&v.length<10){el.value=v}}function fmtPC(el){var v=el.value.replace(/[^a-zA-Z0-9]/g,"").toUpperCase();if(v.length===6){el.value=v.slice(0,3)+" "+v.slice(3)}}
 (function(){
   var form = document.getElementById("cautForm");
+  var lang = document.getElementById("lang");
+  function showLangHint(){ document.getElementById("langHint").hidden = lang.value !== "en"; }
+  lang.addEventListener("change", showLangHint);
+  showLangHint();
   var btnDocx = document.getElementById("btnDocx");
   var btnPdf = document.getElementById("btnPdf");
   var status = document.getElementById("status");
@@ -1728,7 +1743,9 @@ app.post("/cautionnement/generate", requireAuth, upload.none(), async (req, res)
     return parts.join(" ");
   }
 
+const lang = req.body?.lang === "en" ? "en" : "fr";
 const doc = buildCautionnement({
+      lang,
       guarantor: String(req.body?.guarantor || "").trim(),
       dobDay: String(req.body?.dobDay || "").trim(),
       dobMonth: String(req.body?.dobMonth || "").trim(),
@@ -1746,11 +1763,11 @@ const doc = buildCautionnement({
       maxRent: String(req.body?.maxRent || "").trim(),
     });
     const sanitized = sanitizeFilename(tenant);
-    const base = `Cautionnement_${sanitized}_${new Date().toISOString().slice(0, 10)}`;
+    const base = `Cautionnement_${lang === "en" ? "EN_" : ""}${sanitized}_${new Date().toISOString().slice(0, 10)}`;
     const fpath = path.join(outDir, base + ".docx");
     fs.writeFileSync(fpath, await Packer.toBuffer(doc));
     const format = String(req.body?.fmt || "docx").toLowerCase() === "pdf" ? "pdf" : "docx";
-    usage.logUsage({ type: "cautionnement", user: verifySession(readCookie(req)) || "?", format, tenant }, { tenant, tenant2: req.body?.tenant2, leaseNumber: req.body?.leaseNumber, leaseStreet: req.body?.leaseStreet, leaseUnit: req.body?.leaseUnit, leaseCity: req.body?.leaseCity, leaseProv: req.body?.leaseProv, leasePC: req.body?.leasePC, leaseDay: req.body?.leaseDay, leaseMonth: req.body?.leaseMonth, leaseYear: req.body?.leaseYear, guarantor: req.body?.guarantor, dobDay: req.body?.dobDay, dobMonth: req.body?.dobMonth, dobYear: req.body?.dobYear, addrNumber: req.body?.addrNumber, addrStreet: req.body?.addrStreet, addrUnit: req.body?.addrUnit, addrCity: req.body?.addrCity, addrProv: req.body?.addrProv, addrPC: req.body?.addrPC, phoneRes: req.body?.phoneRes, phoneCell: req.body?.phoneCell, employer: req.body?.employer, maxRent: req.body?.maxRent, format });
+    usage.logUsage({ type: "cautionnement", user: verifySession(readCookie(req)) || "?", format, tenant, ...(lang === "en" ? { lang: "EN" } : {}) }, { lang, tenant, tenant2: req.body?.tenant2, leaseNumber: req.body?.leaseNumber, leaseStreet: req.body?.leaseStreet, leaseUnit: req.body?.leaseUnit, leaseCity: req.body?.leaseCity, leaseProv: req.body?.leaseProv, leasePC: req.body?.leasePC, leaseDay: req.body?.leaseDay, leaseMonth: req.body?.leaseMonth, leaseYear: req.body?.leaseYear, guarantor: req.body?.guarantor, dobDay: req.body?.dobDay, dobMonth: req.body?.dobMonth, dobYear: req.body?.dobYear, addrNumber: req.body?.addrNumber, addrStreet: req.body?.addrStreet, addrUnit: req.body?.addrUnit, addrCity: req.body?.addrCity, addrProv: req.body?.addrProv, addrPC: req.body?.addrPC, phoneRes: req.body?.phoneRes, phoneCell: req.body?.phoneCell, employer: req.body?.employer, maxRent: req.body?.maxRent, format });
     await deliverSingle(res, [fpath], outDir, format, 1, []);
   } catch (err) {
     console.error(err);
