@@ -78,6 +78,10 @@ svg.i{width:18px;height:18px;flex-shrink:0;stroke:currentColor;fill:none;stroke-
 label.lbl{display:block;font-weight:600;font-size:.84rem;color:var(--ink-2);margin-bottom:.35rem}
 label.lbl .opt{color:var(--faint);font-weight:400;font-size:.78rem}
 .hint{font-size:.8rem;color:var(--muted);margin-top:.35rem}
+.subbox{margin:0 0 1.1rem;padding:.9rem 1rem;background:var(--bg);border:1px solid var(--line-2);border-radius:var(--r)}
+.subbox .grid2{row-gap:.8rem}
+.subbox .field{margin-bottom:0}
+.subbox .hint{margin-top:.6rem;color:var(--red-600)}
 input,select,textarea{width:100%;padding:.62rem .8rem;font-size:.92rem;font-family:inherit;border:1px solid var(--line-2);border-radius:var(--r-sm);background:#fff;color:var(--ink);transition:border-color .12s,box-shadow .12s}
 input::placeholder,textarea::placeholder{color:#b3aa9d}
 input:hover,select:hover,textarea:hover{border-color:#c9bfae}
