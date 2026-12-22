@@ -850,7 +850,7 @@ app.get("/single", (req, res) => {
           </div>
         </div>
         <div class="field">
-          <label class="lbl" for="leaseEnd">Current Lease Renewal Date</label>
+          <label class="lbl" for="leaseEnd">Current Lease Renewal Date <span class="opt">(Last day of current term)</span></label>
           <input type="date" id="leaseEnd" name="leaseEnd" required>
           <div class="hint" id="termStartNote">New term starts automatically the day after.</div>
         </div>
